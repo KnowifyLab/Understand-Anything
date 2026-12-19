@@ -878,6 +878,39 @@ describe("TOMLParser edge cases", () => {
     expect(result.sections).toBeDefined();
     expect(result.sections).toHaveLength(0);
   });
+
+  it("does not read lines inside a multi-line array as headers", () => {
+    const content = [
+      "[tool.tox.env_run_base]",
+      "commands = [",
+      '    ["coverage", "run", "-m", "pytest"], # "]" in a comment',
+      '    ["echo", "]"],',
+      "]",
+      "",
+      "[tool.tox.env.lint]",
+      'commands = [["ruff", "check", "."]]',
+    ].join("\n");
+    const result = parser.analyzeFile("pyproject.toml", content);
+    expect(result.sections).toEqual([
+      { name: "tool.tox.env_run_base", level: 3, lineRange: [1, 6] },
+      { name: "tool.tox.env.lint", level: 4, lineRange: [7, 8] },
+    ]);
+  });
+
+  it("does not read lines inside a multi-line string as headers", () => {
+    const content = [
+      "[a]",
+      'text = """',
+      "[not.a.header]",
+      '"""',
+      "raw = '''",
+      "[[also.not]]",
+      "'''",
+      "[[b]]",
+    ].join("\n");
+    const result = parser.analyzeFile("x.toml", content);
+    expect(result.sections!.map((s) => s.name)).toEqual(["a", "[[b]]"]);
+  });
 });
 
 describe("DockerfileParser edge cases", () => {
