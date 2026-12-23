@@ -93,7 +93,7 @@ No search results establish only that this query found no indexed match.
 | dashboard | BM25+ search of the active structural, knowledge/design, or domain graph |
 | publish | Publishes the graph for the same dashboard search; local helper supports follow-up questions |
 | knowledge-graph-guide | Shared modes for graph navigation and relationships |
-| MCP | `understand_search`, `understand_explain`, `understand_diff`, `understand_onboard`, and `understand_status` accept `graph: "structural"` or `"domain"` |
+| MCP | `understand_search`, `understand_explain`, `understand_path`, `understand_diff`, `understand_onboard`, and `understand_status` accept `graph: "structural"` or `"domain"` |
 
 Analysis, validation, merge, and publication phases still consume their complete
 structured inputs. Ranked query output is task context and does not establish

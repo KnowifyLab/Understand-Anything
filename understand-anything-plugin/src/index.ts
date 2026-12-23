@@ -21,8 +21,18 @@ export {
   type DiffContext,
 } from "./diff-analyzer.js";
 export {
+  resolveGraphTarget,
   buildExplainContext,
   formatExplainPrompt,
   type ExplainContext,
+  type GraphTargetResolution,
 } from "./explain-builder.js";
+export {
+  findShortestPath,
+  formatGraphPath,
+  type ShortestPathOptions,
+  type GraphPathStep,
+  type GraphPath,
+  type ShortestPathResult,
+} from "./graph-path.js";
 export { buildOnboardingGuide } from "./onboard-builder.js";
