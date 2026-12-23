@@ -197,7 +197,6 @@ Understand-Anything works across multiple AI coding platforms.
 /plugin install understand-anything
 ```
 
-
 ### One-line install (Codex / OpenCode / OpenClaw / Gemini CLI / Pi Agent / Vibe CLI / VS Code Copilot / Hermes / Cline / KIMI CLI / Trae / Nanobot / Kiro / Devin)
 
 
