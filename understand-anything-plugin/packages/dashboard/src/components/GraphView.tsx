@@ -44,6 +44,7 @@ import {
 } from "../utils/layout";
 import { applyElkLayout } from "../utils/elk-layout";
 import { indexContainerEdges } from "../utils/edgeAggregation";
+import { applyTypeEdgeLabels } from "../utils/edgeLabels";
 import { containmentChain } from "../utils/containment";
 import type { ElkChild, ElkEdge, ElkInput } from "../utils/elk-layout";
 import {
@@ -1073,7 +1074,7 @@ function buildCustomFlowNode(
  *   - Aggregated edges incident to an expanded container are replaced with
  *     the underlying file→file edges from `topo.filteredEdges`.
  */
-function useLayerDetailGraph() {
+function useLayerDetailGraph(hoveredNodeId: string | null) {
   const selectedNodeId = useDashboardStore((s) => s.selectedNodeId);
   const searchResults = useDashboardStore((s) => s.searchResults);
   const tourHighlightedNodeIds = useDashboardStore((s) => s.tourHighlightedNodeIds);
@@ -1348,7 +1349,7 @@ function useLayerDetailGraph() {
           id: `inflated-${key}`,
           source: realSrc,
           target: realTgt,
-          label: m.type,
+          data: { edgeType: m.type },
           style: { stroke: "rgba(212,165,116,0.5)", strokeWidth: 1.5 },
           labelStyle: { fill: "#a39787", fontSize: 10 },
         });
@@ -1366,7 +1367,7 @@ function useLayerDetailGraph() {
         id: key,
         source: e.source,
         target: e.target,
-        label: e.type,
+        data: { edgeType: e.type },
         style: { stroke: "rgba(212,165,116,0.5)", strokeWidth: 1.5 },
         labelStyle: { fill: "#a39787", fontSize: 10 },
       });
@@ -1383,7 +1384,13 @@ function useLayerDetailGraph() {
   const edges = useMemo(() => {
     // Compose: Stage 1 / inflated edges, plus portal edges (Stage 1 sources
     // them off container atoms — re-sourcing on expand is deferred).
-    const base = [...expandedEdges, ...topo.portalEdges];
+    // Raw edge-type labels are only shown on edges touching the hovered or
+    // selected node; showing them on every edge made dense layers unreadable.
+    const labelFocusNodeId = hoveredNodeId ?? selectedNodeId;
+    const base = applyTypeEdgeLabels(
+      [...expandedEdges, ...topo.portalEdges],
+      labelFocusNodeId,
+    );
     if (!selectedNodeId) return base;
 
     // Apply selection-based edge styling on top of topology edges
@@ -1398,7 +1405,7 @@ function useLayerDetailGraph() {
       // Fade unrelated edges
       return { ...edge, animated: false, style: { stroke: "rgba(212,165,116,0.08)", strokeWidth: 1 }, labelStyle: { fill: "rgba(163,151,135,0.2)", fontSize: 10 } };
     });
-  }, [expandedEdges, topo.portalEdges, selectedNodeId]);
+  }, [expandedEdges, topo.portalEdges, selectedNodeId, hoveredNodeId]);
 
   // Expose container topology so the parent component can wire auto-expand
   // triggers (focus, tour, zoom) without having to re-derive containers.
@@ -1434,9 +1441,16 @@ function GraphViewInner() {
   const setPendingFocusContainer = useDashboardStore((s) => s.setPendingFocusContainer);
   const tourFitPending = useDashboardStore((s) => s.tourFitPending);
   const { preset } = useTheme();
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+
+  // A hovered node from the previous layer must not keep labels visible after
+  // navigating elsewhere (the mouseleave event does not fire on unmount).
+  useEffect(() => {
+    setHoveredNodeId(null);
+  }, [navigationLevel, activeLayerId]);
 
   const overviewGraph = useOverviewGraph();
-  const detailGraph = useLayerDetailGraph();
+  const detailGraph = useLayerDetailGraph(hoveredNodeId);
 
   const {
     nodes: initialNodes,
@@ -1670,6 +1684,14 @@ function GraphViewInner() {
     selectNode(null);
   }, [selectNode]);
 
+  const onNodeMouseEnter = useCallback((_: React.MouseEvent, node: Node) => {
+    setHoveredNodeId(node.id);
+  }, []);
+
+  const onNodeMouseLeave = useCallback(() => {
+    setHoveredNodeId(null);
+  }, []);
+
   if (!graph) {
     return (
       <div className="h-full w-full flex items-center justify-center bg-root rounded-lg">
@@ -1698,6 +1720,8 @@ function GraphViewInner() {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeClick={onNodeClick}
+        onNodeMouseEnter={onNodeMouseEnter}
+        onNodeMouseLeave={onNodeMouseLeave}
         onPaneClick={onPaneClick}
         onMove={navigationLevel === "layer-detail" ? onMove : undefined}
         onInit={setReactFlowInstance}
