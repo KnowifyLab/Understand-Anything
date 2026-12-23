@@ -12,6 +12,15 @@ export {
   type ValidationResult,
   type GraphIssue,
 } from "./schema.js";
+export {
+  auditGraph,
+  formatGraphAuditReport,
+  type GraphAuditCode,
+  type GraphAuditFinding,
+  type GraphAuditReport,
+  type GraphAuditSeverity,
+  type GraphAuditFormatOptions,
+} from "./graph-audit.js";
 export { TreeSitterPlugin } from "./plugins/tree-sitter-plugin.js";
 export type { LanguageExtractor } from "./plugins/extractors/types.js";
 export { FILE_SCOPE_CALLER } from "./plugins/extractors/types.js";
