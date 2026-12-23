@@ -26,6 +26,17 @@ function findFollowingBody(parent: TreeSitterNode, index: number): TreeSitterNod
   return null;
 }
 
+const CONSTRUCTOR_SIGNATURES = new Set([
+  "constructor_signature",
+  "constant_constructor_signature",
+  "factory_constructor_signature",
+  "redirecting_factory_constructor_signature",
+]);
+
+function findConstructorSignature(node: TreeSitterNode): TreeSitterNode | null {
+  return node.namedChildren.find(child => CONSTRUCTOR_SIGNATURES.has(child.type)) ?? null;
+}
+
 /**
  * Extract the identifier name from a `function_signature` node.
  *
@@ -657,31 +668,18 @@ export class DartExtractor implements LanguageExtractor {
           pendingName = extractFunctionName(child);
           // Recurse into signature (no calls expected, but stay complete).
           walkSiblings(child);
-        } else if (child.type === "method_signature") {
-          // method_signature wraps one of:
-          //   function_signature           → normal method
-          //   getter_signature             → getter (with body)
-          //   setter_signature             → setter (with body)
-          //   constructor_signature        → constructor (with body)
-          //   factory_constructor_signature → factory (with body)
-          // All five carry the name as their first `identifier` child (factory
-          // ctors carry two — class + named — handled by `constructorName`).
-          // Without this dispatch, ctor/factory/getter/setter bodies were
-          // walked with an empty functionStack and their internal calls were
-          // dropped from the graph.
+        } else if (child.type === "method_signature" || child.type === "declaration") {
+          const constructor = findConstructorSignature(child);
           const fn =
             findChild(child, "function_signature") ??
             findChild(child, "getter_signature") ??
             findChild(child, "setter_signature");
-          if (fn) {
-            pendingName = extractFunctionName(fn);
-          } else {
-            const ctor =
-              findChild(child, "constructor_signature") ??
-              findChild(child, "factory_constructor_signature");
-            if (ctor) pendingName = constructorName(ctor);
-          }
+          pendingName = constructor ? constructorName(constructor) : fn ? extractFunctionName(fn) : null;
+          const constructorCaller = constructor && pendingName;
+          if (constructorCaller) functionStack.push(constructorCaller);
           walkSiblings(child);
+          if (constructorCaller) functionStack.pop();
+          if (child.type === "declaration") pendingName = null;
         } else if (child.type === "function_body") {
           // Consume pendingName: push for the duration of this body.
           const pushed = pendingName !== null;
@@ -721,26 +719,10 @@ export class DartExtractor implements LanguageExtractor {
    * affect the strategy since we only look at the preceding sibling, not the
    * parent type.
    *
-   * IMPORTANT: web-tree-sitter returns a NEW wrapper object each time `.child(i)`
-   * is called — node identity (`===`) does NOT work for sibling lookup. We
-   * compare by `startIndex` (byte offset) which is stable and unique per node.
    */
   private extractCalleeName(callSelector: TreeSitterNode): string | null {
-    const parent = callSelector.parent;
-    if (!parent) return null;
-
-    // Find this selector's index in the parent using startIndex (not ===).
-    let myIdx = -1;
-    for (let i = 0; i < parent.childCount; i++) {
-      const c = parent.child(i);
-      if (c && c.startIndex === callSelector.startIndex) {
-        myIdx = i;
-        break;
-      }
-    }
-    if (myIdx <= 0) return null;
-
-    const prev = parent.child(myIdx - 1);
+    let prev = callSelector.previousNamedSibling;
+    while (prev?.type === "comment") prev = prev.previousNamedSibling;
     if (!prev) return null;
 
     if (prev.type === "identifier") return prev.text;
