@@ -368,6 +368,7 @@ For each batch, dispatch a subagent using the `file-analyzer` agent definition (
 >
 > $LANGUAGE_DIRECTIVE
 
+Do not generate ad-hoc Python helper scripts for batch preparation or progress reporting in this phase. Use the already-produced `batches.json` data directly when filling each dispatch prompt. If a one-off shell-visible summary is needed, compute values in separate variables before formatting; never embed generator/set comprehensions directly inside Python f-strings.
 Dispatch prompt template (fill in batch-specific values from `batches.json[i]`):
 
 Include the `Full analysis completion` line only for full-analysis dispatches. For incremental and symbol-retry prompts, replace it with `Incremental completion: run node "<SKILL_DIR>/complete-incremental-batch.mjs" "$PROJECT_ROOT" <batchIndex> <partCount> [failures.json] after materialization; report success only after the receipt command succeeds.` Explicitly identify those dispatches as incremental.
