@@ -9,6 +9,7 @@ import {
   isStale,
   mergeGraphUpdate,
 } from "../staleness.js";
+import { validateGraph } from "../schema.js";
 
 const fixturesRoot = fileURLToPath(
   new URL("../../../../../.private/staleness-tests/", import.meta.url),
@@ -289,5 +290,68 @@ describe("mergeGraphUpdate", () => {
     expect(result.project.gitCommitHash).toBe("def456");
     expect(result.project.analyzedAt >= before).toBe(true);
     expect(result.project.analyzedAt <= after).toBe(true);
+  });
+
+  it("prunes permanently removed node IDs from layers, containerLabels, and tour", () => {
+    const fileANode = makeNode({
+      id: "file:src/a.ts",
+      name: "a.ts",
+      filePath: "src/a.ts",
+      summary: "File A",
+    });
+    const oldFnNode = makeNode({
+      id: "func:src/a.ts:oldFn",
+      type: "function",
+      name: "oldFn",
+      filePath: "src/a.ts",
+      summary: "Old function",
+    });
+    const fileBNode = makeNode({
+      id: "file:src/b.ts",
+      name: "b.ts",
+      filePath: "src/b.ts",
+      summary: "File B",
+    });
+
+    const existingGraph = makeGraph({
+      nodes: [fileANode, oldFnNode, fileBNode],
+      edges: [makeEdge({ source: "file:src/a.ts", target: "func:src/a.ts:oldFn", type: "contains" })],
+      layers: [
+        {
+          id: "layer:core",
+          name: "Core",
+          description: "Core files",
+          nodeIds: ["file:src/a.ts", "func:src/a.ts:oldFn", "file:src/b.ts"],
+          containerLabels: [
+            { name: "OldOnly", nodeIds: ["func:src/a.ts:oldFn"] },
+            { name: "Mixed", nodeIds: ["file:src/a.ts", "func:src/a.ts:oldFn"] },
+          ],
+        },
+      ],
+      tour: [
+        {
+          order: 1,
+          title: "Start",
+          description: "Entry points",
+          nodeIds: ["file:src/a.ts", "func:src/a.ts:oldFn"],
+        },
+      ],
+    });
+
+    // src/a.ts is re-analyzed: file:src/a.ts survives, func:src/a.ts:oldFn is gone.
+    const result = mergeGraphUpdate(
+      existingGraph,
+      ["src/a.ts"],
+      [fileANode],
+      [],
+      "def456",
+    );
+
+    expect(result.layers[0].nodeIds).toEqual(["file:src/a.ts", "file:src/b.ts"]);
+    expect(result.layers[0].containerLabels).toEqual([
+      { name: "Mixed", nodeIds: ["file:src/a.ts"] },
+    ]);
+    expect(result.tour[0].nodeIds).toEqual(["file:src/a.ts"]);
+    expect(validateGraph(result).issues).toEqual([]);
   });
 });
