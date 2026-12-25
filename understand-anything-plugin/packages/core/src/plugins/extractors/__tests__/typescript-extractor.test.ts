@@ -321,3 +321,88 @@ describe("TypeScriptExtractor - file-scope calls", () => {
     expect(result.some((e) => e.caller === "<file>")).toBe(false);
   });
 });
+
+describe("TypeScriptExtractor - interfaces, enums, type aliases and namespaces", () => {
+  const extractor = new TypeScriptExtractor();
+
+  function analyze(code: string) {
+    const { tree, parser, root } = parse(code);
+    const result = extractor.extractStructure(root);
+    tree.delete();
+    parser.delete();
+    return result;
+  }
+
+  it("extracts an interface with its properties and methods", () => {
+    const result = analyze(`interface User { id: string; save(): void }`);
+    const user = result.classes.find((c) => c.name === "User");
+    expect(user).toBeDefined();
+    expect(user!.kind).toBe("interface");
+    expect(user!.properties).toContain("id");
+    expect(user!.methods).toContain("save");
+  });
+
+  it("extracts an exported interface and records it in exports", () => {
+    const result = analyze(`export interface User { id: string; save(): void }`);
+    const user = result.classes.find((c) => c.name === "User");
+    expect(user).toBeDefined();
+    expect(user!.kind).toBe("interface");
+    expect(user!.properties).toContain("id");
+    expect(user!.methods).toContain("save");
+    expect(result.exports.map((e) => e.name)).toContain("User");
+  });
+
+  it("extracts an enum and records its members as properties", () => {
+    const result = analyze(`export enum Role { Admin }`);
+    const role = result.classes.find((c) => c.name === "Role");
+    expect(role).toBeDefined();
+    expect(role!.kind).toBe("enum");
+    expect(role!.properties).toContain("Admin");
+    expect(result.exports.map((e) => e.name)).toContain("Role");
+  });
+
+  it("records an exported type alias in exports", () => {
+    const result = analyze(`export type Id = string;`);
+    expect(result.exports.map((e) => e.name)).toContain("Id");
+    expect(result.classes.some((c) => c.name === "Id")).toBe(false);
+  });
+
+  it("records an exported namespace in exports", () => {
+    const result = analyze(`export namespace NS { export function inner(): void {} }`);
+    expect(result.exports.map((e) => e.name)).toContain("NS");
+  });
+
+  it("extracts an interface that is exported separately", () => {
+    const result = analyze(`interface A {}\nexport { A };`);
+    const a = result.classes.find((c) => c.name === "A");
+    expect(a).toBeDefined();
+    expect(a!.kind).toBe("interface");
+    expect(result.exports.map((e) => e.name)).toContain("A");
+  });
+
+  it("extracts an exported const enum", () => {
+    const result = analyze(`export const enum Flags { A, B = 2 }`);
+    const flags = result.classes.find((c) => c.name === "Flags");
+    expect(flags).toBeDefined();
+    expect(flags!.kind).toBe("enum");
+    expect(flags!.properties).toContain("A");
+    expect(flags!.properties).toContain("B");
+    expect(result.exports.map((e) => e.name)).toContain("Flags");
+  });
+
+  it("extracts interfaces, enums, type aliases and namespaces from one file", () => {
+    const result = analyze(`export interface User { id: string; save(): void }
+export type Id = string;
+export enum Role { Admin }
+export namespace NS { export function inner(): void {} }
+export function f(): void {}
+`);
+    expect(result.classes.map((c) => c.name)).toEqual(["User", "Role"]);
+    const user = result.classes.find((c) => c.name === "User");
+    expect(user!.methods).toContain("save");
+    expect(user!.properties).toContain("id");
+    const role = result.classes.find((c) => c.name === "Role");
+    expect(role!.properties).toContain("Admin");
+    expect(result.exports.map((e) => e.name)).toEqual(["User", "Id", "Role", "NS", "f"]);
+  });
+});

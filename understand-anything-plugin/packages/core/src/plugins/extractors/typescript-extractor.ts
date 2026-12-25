@@ -326,6 +326,11 @@ export class TypeScriptExtractor implements LanguageExtractor {
         this.extractClass(node, classes);
         break;
 
+      case "interface_declaration":
+      case "enum_declaration":
+        this.extractTypeDeclaration(node, classes);
+        break;
+
       case "lexical_declaration":
       case "variable_declaration":
       case "expression_statement":
@@ -432,6 +437,37 @@ export class TypeScriptExtractor implements LanguageExtractor {
       ],
       methods,
       properties,
+    });
+  }
+
+  private extractTypeDeclaration(
+    node: TreeSitterNode,
+    classes: StructuralAnalysis["classes"],
+  ): void {
+    const name = node.childForFieldName("name")?.text;
+    if (!name) return;
+    const methods: string[] = [];
+    const properties: string[] = [];
+    for (const member of node.childForFieldName("body")?.namedChildren ?? []) {
+      if (!member) continue;
+      const memberName = member.childForFieldName("name")?.text;
+      if (member.type === "method_signature" && memberName) {
+        methods.push(memberName);
+      } else if (
+        (member.type === "property_signature" || member.type === "enum_assignment") &&
+        memberName
+      ) {
+        properties.push(memberName);
+      } else if (member.type === "property_identifier") {
+        properties.push(member.text);
+      }
+    }
+    classes.push({
+      name,
+      lineRange: [node.startPosition.row + 1, node.endPosition.row + 1],
+      methods,
+      properties,
+      kind: node.type === "enum_declaration" ? "enum" : "interface",
     });
   }
 
@@ -570,6 +606,26 @@ export class TypeScriptExtractor implements LanguageExtractor {
               name: exportName,
               lineNumber: node.startPosition.row + 1,
               isDefault,
+            });
+            exportedNames.add(exportName);
+          }
+          break;
+        }
+
+        case "interface_declaration":
+        case "enum_declaration":
+        case "type_alias_declaration":
+        case "internal_module": {
+          if (child.type === "interface_declaration" || child.type === "enum_declaration") {
+            this.extractTypeDeclaration(child, classes);
+          }
+          const isDefault = node.children.some((c) => c?.type === "default");
+          const exportName = isDefault ? "default" : child.childForFieldName("name")?.text;
+          if (exportName && !exportedNames.has(exportName)) {
+            exports.push({
+              name: exportName,
+              lineNumber: node.startPosition.row + 1,
+              ...(isDefault ? { isDefault } : {}),
             });
             exportedNames.add(exportName);
           }
