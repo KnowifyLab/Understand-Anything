@@ -285,6 +285,28 @@ describe("GraphBuilder", () => {
       expect(graph.nodes[1].type).toBe("endpoint");
     });
 
+    it("keeps distinct endpoint nodes when multiple HTTP methods share a path", () => {
+      const builder = new GraphBuilder("test", "abc123");
+      builder.addNonCodeFileWithAnalysis("openapi.yaml", {
+        nodeType: "schema",
+        summary: "REST API",
+        tags: ["api"],
+        complexity: "moderate",
+        endpoints: [
+          { method: "GET", path: "/users", lineRange: [10, 20] as [number, number] },
+          { method: "POST", path: "/users", lineRange: [21, 35] as [number, number] },
+        ],
+      });
+      const graph = builder.build();
+      expect(graph.nodes).toHaveLength(3);
+      expect(graph.nodes.map((n) => n.id)).toEqual([
+        "schema:openapi.yaml",
+        "endpoint:openapi.yaml:GET /users",
+        "endpoint:openapi.yaml:POST /users",
+      ]);
+      expect(graph.edges).toHaveLength(2);
+    });
+
     it("adds resource child nodes", () => {
       const builder = new GraphBuilder("test", "abc123");
       builder.addNonCodeFileWithAnalysis("main.tf", {
