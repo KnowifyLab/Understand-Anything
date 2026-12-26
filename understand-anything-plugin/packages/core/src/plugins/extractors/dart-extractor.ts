@@ -442,7 +442,7 @@ export class DartExtractor implements LanguageExtractor {
     }
     const libExport = findChild(declNode, "library_export");
     if (libExport) {
-      this.extractLibraryExport(libExport, declNode, exports);
+      this.extractLibraryExport(libExport, declNode, imports, exports);
     }
   }
 
@@ -490,7 +490,8 @@ export class DartExtractor implements LanguageExtractor {
   }
 
   /**
-   * Extract an `export` directive's URI into `exports[]`.
+   * Extract an `export` directive's URI into `exports[]`, and into `imports[]`
+   * because re-exporting a library also depends on it.
    *
    * Takes both `libExport` (the `library_export` node containing the URI)
    * and `outerNode` (the wrapping `import_or_export` node). The line number
@@ -501,6 +502,7 @@ export class DartExtractor implements LanguageExtractor {
   private extractLibraryExport(
     libExport: TreeSitterNode,
     outerNode: TreeSitterNode,
+    imports: StructuralAnalysis["imports"],
     exports: StructuralAnalysis["exports"],
   ): void {
     const configurable = findChild(libExport, "configurable_uri");
@@ -508,6 +510,11 @@ export class DartExtractor implements LanguageExtractor {
     if (!uri) return;
     const source = uriText(uri);
     if (!source) return;
+    imports.push({
+      source,
+      specifiers: [],
+      lineNumber: outerNode.startPosition.row + 1,
+    });
     exports.push({
       name: source,
       lineNumber: outerNode.startPosition.row + 1,
