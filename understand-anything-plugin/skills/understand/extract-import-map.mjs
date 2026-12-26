@@ -211,11 +211,17 @@ function parseTsConfigText(raw, filename, cache, projectRoot) {
     },
     onUnRecoverableConfigFileDiagnostic: fail,
   }, cache);
-  const error = parsed.errors.find(diagnostic => ![18002, 18003].includes(diagnostic.code));
+  // An `extends` package that is not installed (`File 'astro/tsconfigs/strict'
+  // not found.`) leaves the settings written in this project usable.
+  const missingPackages = parsed.errors.filter(diagnostic => diagnostic.code === 6053
+    && !/^File '(?:\.{1,2}[\\/]|[\\/]|[a-z]:)/i.test(diagnostic.messageText));
+  const error = parsed.errors.find(diagnostic => ![18002, 18003].includes(diagnostic.code)
+    && !missingPackages.includes(diagnostic));
   if (error) fail(error);
   const options = parsed.options;
   return {
     filename,
+    missingPackages: missingPackages.map(diagnostic => diagnostic.messageText),
     fileNames: parsed.fileNames,
     references: parsed.projectReferences ?? [],
     paths: new Map(Object.entries(options.paths ?? {})),
@@ -257,7 +263,8 @@ export function createTypeScriptFileLookup(projectRoot, files, pathApi = nativeP
  *
  * Returns an empty map if no tsconfigs are found — many JS-only projects
  * have none, and relative imports still resolve without one. Malformed
- * tsconfigs stop extraction before an incomplete import map is written.
+ * tsconfigs stop extraction before an incomplete import map is written; an
+ * `extends` package that is not installed only warns.
  * `jsconfig.json` supplies aliases when its directory has no tsconfig.json.
  */
 async function loadTsConfigs(projectRoot, files) {
@@ -299,7 +306,13 @@ async function loadTsConfigs(projectRoot, files) {
       const entry = pending[index];
       if (parsedConfigs.has(entry.filename)) continue;
       const parsed = parseTsConfigText(entry.raw ?? readFileSync(entry.filename, 'utf8'), entry.filename, cache, projectRoot);
-      const { fileNames, references, ...config } = parsed;
+      const { fileNames, references, missingPackages, ...config } = parsed;
+      for (const message of missingPackages) {
+        warnings.push(
+          `Warning: extract-import-map: ${entry.filename} extends a package that is not ` +
+          `installed (${message}) — settings from that package will not be applied\n`,
+        );
+      }
       parsedConfigs.set(entry.filename, { ...config, solution: references.length > 0 });
       for (const filename of fileNames) {
         const path = findProjectFile(filename);

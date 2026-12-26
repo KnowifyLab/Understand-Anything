@@ -1269,6 +1269,30 @@ import('./' + name);`,
     expect(result.output).toBeNull();
   });
 
+  it('keeps project aliases when an extended package is not installed', () => {
+    projectRoot = setupTree({
+      'tsconfig.json': JSON.stringify({
+        extends: 'astro/tsconfigs/strict',
+        compilerOptions: { paths: { '@/*': ['./src/*'] } },
+      }),
+      'src/app.ts': `import { a } from '@/a';\nexport const b = a;\n`,
+      'src/a.ts': `export const a = 1;\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'tsconfig.json', language: 'json', fileCategory: 'config' },
+        { path: 'src/app.ts', language: 'typescript', fileCategory: 'code' },
+        { path: 'src/a.ts', language: 'typescript', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain('astro/tsconfigs/strict');
+    expect(result.output.importMap['src/app.ts']).toEqual(['src/a.ts']);
+  });
+
   it('rejects cyclic extends before publishing an import map', () => {
     projectRoot = setupTree({
       'tsconfig.json': JSON.stringify({ extends: './tsconfig.base.json' }),
