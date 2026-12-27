@@ -42,6 +42,7 @@ $Platforms = [ordered]@{
     nanobot     = @{ Target = (Join-Path $HOME '.nanobot\workspace\skills');  Style = 'per-skill' }
     kiro        = @{ Target = (Join-Path $HOME '.kiro\skills');               Style = 'per-skill' }
     devin       = @{ Target = (Join-Path $HOME '.agents\skills');             Style = 'per-skill' }
+    atomcode    = @{ Target = (Join-Path $HOME '.agents\skills');             Style = 'per-skill' }
 }
 
 function Show-Usage {
