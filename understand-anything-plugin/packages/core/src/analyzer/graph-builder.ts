@@ -262,7 +262,7 @@ export class GraphBuilder {
     for (const ep of meta.endpoints ?? []) {
       const name = `${ep.method ?? ""} ${ep.path}`.trim();
       this.addChildNode({
-        id: `endpoint:${filePath}:${ep.path}`,
+        id: `endpoint:${filePath}:${name}`,
         type: "endpoint",
         name,
         filePath,
