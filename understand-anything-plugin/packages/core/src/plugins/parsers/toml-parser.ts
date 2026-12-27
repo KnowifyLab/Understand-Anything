@@ -23,7 +23,14 @@ export class TOMLParser implements AnalyzerPlugin {
   private extractSections(content: string): SectionInfo[] {
     const sections: SectionInfo[] = [];
     const lines = content.split("\n");
+    // A multi-line array or string keeps going on the next lines, so a line inside it that
+    // starts with `[` (tox's `commands = [ ["pytest"], ]`) is part of the value, not a header.
+    let state: ValueState = { depth: 0, openString: null };
     for (let i = 0; i < lines.length; i++) {
+      if (state.depth > 0 || state.openString) {
+        state = scanValueLine(lines[i], state);
+        continue;
+      }
       // Match [section] and [[array-of-tables]] headers
       const match = lines[i].match(/^\s*\[(\[?)([^\]]+)\]?\]/);
       if (match) {
@@ -34,6 +41,8 @@ export class TOMLParser implements AnalyzerPlugin {
           level: name.split(".").length,
           lineRange: [i + 1, i + 1],
         });
+      } else {
+        state = scanValueLine(lines[i], state);
       }
     }
     // Fix lineRange end
@@ -43,4 +52,32 @@ export class TOMLParser implements AnalyzerPlugin {
     }
     return sections;
   }
+}
+
+interface ValueState {
+  depth: number;
+  openString: string | null;
+}
+
+/** Tracks open brackets and multi-line strings across one line, skipping strings and comments. */
+function scanValueLine(line: string, { depth, openString }: ValueState): ValueState {
+  for (let j = 0; j < line.length; j++) {
+    if (openString) {
+      if (line.startsWith(openString, j)) {
+        openString = null;
+        j += 2;
+      } else if (openString === '"""' && line[j] === "\\") j++;
+      continue;
+    }
+    const c = line[j];
+    if (c === "#") break;
+    if (line.startsWith('"""', j) || line.startsWith("'''", j)) {
+      openString = line.slice(j, j + 3);
+      j += 2;
+    } else if (c === '"' || c === "'") {
+      for (j++; j < line.length && line[j] !== c; j++) if (c === '"' && line[j] === "\\") j++;
+    } else if (c === "[" || c === "{") depth++;
+    else if (c === "]" || c === "}") depth--;
+  }
+  return { depth: Math.max(depth, 0), openString };
 }
