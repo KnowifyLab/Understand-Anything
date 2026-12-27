@@ -98,6 +98,15 @@ async function verifyNavigation(page, errors) {
   await page.waitForFunction(() => globalThis.window.dashboardStore.getState().reactFlowInstance.getNodes().length === 0);
   await page.getByRole("button", { name: "Project", exact: true }).click();
   await page.locator('.react-flow__node[data-id="application"]').waitFor();
+
+  // The fixed-size minimap can cover entire layer cards on narrow screens.
+  const minimap = page.locator(".react-flow__minimap");
+  await minimap.waitFor({ state: "visible" });
+  for (const width of [375, 639, 640]) {
+    await page.setViewportSize({ width, height: 812 });
+    assert.equal(await minimap.isVisible(), width >= 640, `minimap at ${width}px`);
+    assert.ok(await page.locator(".react-flow__controls").isVisible());
+  }
   assert.deepEqual(errors, []);
   console.log("Translated DOM ownership, file/class/function drilldown, back navigation and empty layers passed.");
 }
