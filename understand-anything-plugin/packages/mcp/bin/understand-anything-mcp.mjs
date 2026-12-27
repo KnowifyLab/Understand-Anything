@@ -7,6 +7,7 @@
  *   understand_status     — graph presence, metadata, counts, freshness
  *   understand_search     — BM25+ search + ranked graph context (markdown)
  *   understand_explain    — deep-dive on a file or file:function (markdown)
+ *   understand_path       — shortest connection between two components (markdown)
  *   understand_diff       — impact analysis of current git changes (markdown)
  *   understand_onboard    — full onboarding guide (markdown)
  *   understand_dashboard  — launch the interactive dashboard, return the URL
@@ -33,6 +34,9 @@ import {
   formatDiffAnalysis,
   buildExplainContext,
   formatExplainPrompt,
+  resolveGraphTarget,
+  findShortestPath,
+  formatGraphPath,
   buildOnboardingGuide,
   graphSource,
 } from "@understand-anything/skill";
@@ -132,6 +136,23 @@ async function freshnessSummary(root, graph) {
   } catch {
     return "unknown (freshness check failed)";
   }
+}
+
+function unresolvedPathEndpoint(role, query, candidates, projectName) {
+  const lines = [
+    `No unique component matches the ${role} target "${query}" in ${projectName}.`,
+  ];
+  if (candidates.length > 0) {
+    lines.push(
+      "",
+      "Ranked candidates (use an exact node ID, file path, or file:function target):",
+      ...candidates.map(
+        (node) =>
+          `- \`${node.id}\` — ${node.name}${node.filePath ? ` (${node.filePath})` : ""}: ${node.summary}`,
+      ),
+    );
+  }
+  return lines.join("\n");
 }
 
 async function stalenessWarning(root, graph, selection = "structural") {
@@ -241,8 +262,8 @@ const server = new McpServer(
       "Understand Anything tools answer questions about a codebase using its",
       "knowledge graph (.ua/knowledge-graph.json). Typical flow:",
       "1. understand_status — check a graph exists and whether it is fresh.",
-      "2. understand_search / understand_explain / understand_diff /",
-      "   understand_onboard — pull focused context for the task at hand.",
+      "2. understand_search / understand_explain / understand_path /",
+      "   understand_diff / understand_onboard — pull focused context for the task at hand.",
       "Use graph='domain' for business domains, flows, and steps; graph='structural'",
       "selects code, wiki, or Figma content in knowledge-graph.json. Query both",
       "selections when a question spans code and business behavior.",
@@ -382,6 +403,94 @@ server.registerTool(
       const context = buildExplainContext(graph, target, graphIndex);
       const warning = await stalenessWarning(root, graph, selection);
       return textResult(warning + formatExplainPrompt(context));
+    } catch (err) {
+      return errorResult(err.message);
+    }
+  },
+);
+
+server.registerTool(
+  "understand_path",
+  {
+    title: "Understand Anything: path between components",
+    description:
+      "Find the shortest connection between two components in the knowledge graph. " +
+      "Each endpoint accepts an exact node ID, unique name, file path, or file:function target. " +
+      "Edges are traversed in either direction by default; set directed=true to follow edge " +
+      "direction (including backward and bidirectional edge semantics). Returns the ordered " +
+      "chain of components and relationships.",
+    inputSchema: {
+      projectPath: projectPathParam,
+      graph: graphParam,
+      from: z
+        .string()
+        .min(1)
+        .describe("Starting node: exact node ID, unique name, file path, or file:functionName."),
+      to: z
+        .string()
+        .min(1)
+        .describe("Destination node: exact node ID, unique name, file path, or file:functionName."),
+      directed: z
+        .boolean()
+        .optional()
+        .describe("Follow edge direction (default: false, traverse edges in either direction)."),
+      maxDepth: z
+        .number()
+        .int()
+        .min(1)
+        .max(50)
+        .optional()
+        .describe("Maximum number of hops to explore (default 8)."),
+    },
+    annotations: { readOnlyHint: true },
+  },
+  async ({ projectPath, graph: selection, from, to, directed, maxDepth }) => {
+    try {
+      const root = resolveProjectRoot(projectPath);
+      const { graph, graphIndex, error } = requireGraph(root, selection);
+      if (error) return error;
+
+      const fromResolution = resolveGraphTarget(graph, from, graphIndex);
+      if (!fromResolution.targetNode) {
+        return errorResult(
+          unresolvedPathEndpoint("from", from, fromResolution.candidates, graph.project.name),
+        );
+      }
+      const toResolution = resolveGraphTarget(graph, to, graphIndex);
+      if (!toResolution.targetNode) {
+        return errorResult(
+          unresolvedPathEndpoint("to", to, toResolution.candidates, graph.project.name),
+        );
+      }
+
+      const isDirected = directed ?? false;
+      const maxHops = maxDepth ?? 8;
+      const search = findShortestPath(
+        graph,
+        fromResolution.targetNode.id,
+        toResolution.targetNode.id,
+        { directed: isDirected, maxDepth: maxHops },
+        graphIndex,
+      );
+      if (!search) {
+        return errorResult(`Could not resolve path endpoints in ${graph.project.name}.`);
+      }
+
+      const warning = await stalenessWarning(root, graph, selection);
+      if (search.path) return textResult(warning + formatGraphPath(search.path));
+
+      const mode = isDirected ? "directed" : "undirected";
+      const lines = [
+        "# No path found",
+        "",
+        `No path connects ${search.from.name} (\`${search.from.id}\`) and ` +
+          `${search.to.name} (\`${search.to.id}\`) within ${maxHops} ` +
+          `${maxHops === 1 ? "hop" : "hops"} (${mode} traversal).`,
+        search.depthLimited
+          ? "Search stopped at maxDepth before exhausting reachable nodes; increase maxDepth or try directed=false."
+          : "Every node reachable with these traversal settings was explored.",
+      ];
+      return textResult(warning + lines.join("\n"));
     } catch (err) {
       return errorResult(err.message);
     }

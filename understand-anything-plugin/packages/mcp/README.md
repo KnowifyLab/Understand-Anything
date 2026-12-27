@@ -181,6 +181,7 @@ All tools return markdown (or JSON-ish text) in a single `text` content item.
 | `understand_status` | `projectPath?`, `graph?` | Graph presence, project metadata, node/edge counts, **freshness** vs git, config |
 | `understand_search` | `projectPath?`, `graph?`, **`query`** (required), `limit?` (1–50, default 15), `maxTokens?` (500–20000, default 3500) | BM25+ matches, ranked one-hop neighbors, semantic metadata, and fresh source snippets in bounded markdown |
 | `understand_explain` | `projectPath?`, `graph?`, **`path`** (node ID, unique name, file path, `file:function`, or query) | Exact component neighborhood, or ranked candidates for unresolved queries |
+| `understand_path` | `projectPath?`, `graph?`, **`from`**, **`to`** (node ID, unique name, file path, or `file:function`), `directed?` (default false), `maxDepth?` (1-50, default 8) | Shortest connection between two components as an ordered chain of nodes and relationships; ranked candidates for unresolved endpoints. Traverses edges either way by default; `directed=true` follows edge direction |
 | `understand_diff` | `projectPath?`, `graph?`, `staged?`, `base?` (git ref) | Complete impact analysis: changed components, neighbors, layers, risk assessment. Default scope = working tree + staged + untracked |
 | `understand_onboard` | `projectPath?`, `graph?` | Standalone onboarding guide (overview, layers, concepts, tour, component/file map, hotspots) |
 | `understand_dashboard` | `projectPath?`, `port?` (default: OS-assigned) | Starts the graph dashboard in the background and returns its **token-gated URL**; reused for the rest of the session |
@@ -198,8 +199,8 @@ query both selections. All these modes are also available to local skills via
 Recommended agent flow (encoded in the server's `instructions`):
 
 1. `understand_status` — confirm a graph exists and is fresh.
-2. `understand_search` / `understand_explain` / `understand_diff` /
-   `understand_onboard` — pull focused context.
+2. `understand_search` / `understand_explain` / `understand_path` /
+   `understand_diff` / `understand_onboard` - pull focused context.
 3. `understand_dashboard` — when the user wants the visual UI. Always share
    the full URL including `?token=` — without it the dashboard shows an
    access-token gate.
@@ -252,7 +253,7 @@ Requests are newline-delimited JSON-RPC 2.0 on the server's stdin:
 
 → {"jsonrpc":"2.0","method":"notifications/initialized"}
 → {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
-← {… six tools: understand_status, understand_search, understand_explain, understand_diff, understand_onboard, understand_dashboard …}
+← {… seven tools: understand_status, understand_search, understand_explain, understand_path, understand_diff, understand_onboard, understand_dashboard …}
 
 → {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"understand_search","arguments":{"projectPath":"/home/alice/my-app","query":"payment flow","limit":10}}}
 ← {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"# Project: my-app\n…## Code Components\n### chargeCard (function)…"}]}}

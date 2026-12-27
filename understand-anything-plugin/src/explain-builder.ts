@@ -17,6 +17,55 @@ export interface ExplainContext {
   candidates: GraphNode[];
 }
 
+export interface GraphTargetResolution {
+  targetNode: GraphNode | null;
+  candidates: GraphNode[];
+}
+
+/**
+ * Resolve a user-supplied target to a graph node. Accepts an exact node ID,
+ * a file:function target, a project-relative file path, or a unique name.
+ * Unresolved targets return BM25+ ranked candidates instead of guessing.
+ */
+export function resolveGraphTarget(
+  graph: KnowledgeGraph,
+  target: string,
+  index = new GraphIndex(graph),
+): GraphTargetResolution {
+  index.assertGraph(graph);
+  let targetNode: GraphNode | null = index.nodes.get(target) ?? null;
+
+  // Check for path:function format (e.g. "src/auth.ts:login")
+  const colonIdx = target.lastIndexOf(":");
+  if (!targetNode && colonIdx > 0 && !target.includes("://")) {
+    const filePath = target.slice(0, colonIdx);
+    const funcName = target.slice(colonIdx + 1);
+    const symbols = (index.files.get(filePath) ?? []).filter((node) => node.name === funcName);
+    if (symbols.length === 1) targetNode = symbols[0];
+  }
+
+  // Fall back to file path match
+  if (!targetNode) {
+    const atPath = index.files.get(target) ?? [];
+    const fileTypes = new Set(["file", "config", "document", "service", "pipeline", "table", "schema", "resource", "endpoint", "article", "source"]);
+    const files = atPath.filter((node) => fileTypes.has(node.type));
+    targetNode = files.length === 1 ? files[0] : atPath.length === 1 ? atPath[0] : null;
+  }
+
+  if (!targetNode) {
+    const named = index.names.get(target) ?? [];
+    if (named.length === 1) targetNode = named[0];
+  }
+
+  if (targetNode) return { targetNode, candidates: [] };
+
+  return {
+    targetNode: null,
+    candidates: index.searchEngine.search(target, { limit: 10 })
+      .map((result) => index.nodes.get(result.nodeId)!),
+  };
+}
+
 /**
  * Build a context for explaining a specific file or function.
  * Supports file paths ("src/auth.ts") and path:function ("src/auth.ts:login").
@@ -26,30 +75,7 @@ export function buildExplainContext(
   path: string,
   index = new GraphIndex(graph),
 ): ExplainContext {
-  index.assertGraph(graph);
-  let targetNode: GraphNode | null = index.nodes.get(path) ?? null;
-
-  // Check for path:function format (e.g. "src/auth.ts:login")
-  const colonIdx = path.lastIndexOf(":");
-  if (!targetNode && colonIdx > 0 && !path.includes("://")) {
-    const filePath = path.slice(0, colonIdx);
-    const funcName = path.slice(colonIdx + 1);
-    const symbols = (index.files.get(filePath) ?? []).filter((node) => node.name === funcName);
-    if (symbols.length === 1) targetNode = symbols[0];
-  }
-
-  // Fall back to file path match
-  if (!targetNode) {
-    const atPath = index.files.get(path) ?? [];
-    const fileTypes = new Set(["file", "config", "document", "service", "pipeline", "table", "schema", "resource", "endpoint", "article", "source"]);
-    const files = atPath.filter((node) => fileTypes.has(node.type));
-    targetNode = files.length === 1 ? files[0] : atPath.length === 1 ? atPath[0] : null;
-  }
-
-  if (!targetNode) {
-    const named = index.names.get(path) ?? [];
-    if (named.length === 1) targetNode = named[0];
-  }
+  const { targetNode, candidates } = resolveGraphTarget(graph, path, index);
 
   if (!targetNode) {
     return {
@@ -60,8 +86,7 @@ export function buildExplainContext(
       connectedNodes: [],
       relevantEdges: [],
       layer: null,
-      candidates: index.searchEngine.search(path, { limit: 10 })
-        .map((result) => index.nodes.get(result.nodeId)!),
+      candidates,
     };
   }
 
