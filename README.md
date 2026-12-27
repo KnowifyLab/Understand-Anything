@@ -198,7 +198,7 @@ Understand-Anything works across multiple AI coding platforms.
 ```
 
 
-### One-line install (Codex / OpenCode / OpenClaw / Gemini CLI / Pi Agent / Vibe CLI / VS Code Copilot / Hermes / Cline / KIMI CLI / Trae / Nanobot / Kiro / Devin)
+### One-line install (Codex / OpenCode / OpenClaw / Gemini CLI / Pi Agent / oh-my-pi / Vibe CLI / VS Code Copilot / Hermes / Cline / KIMI CLI / Trae / Nanobot / Kiro / Devin)
 
 
 **macOS / Linux:**
@@ -217,7 +217,8 @@ The installer clones the repo to `~/.understand-anything/repo` and creates the r
 
 > **Note on invoking skills:** the invocation prefix differs per platform. Most platforms use slash commands (`/understand`), but **Codex uses `$` instead** — type `$understand`, not `/understand`. If neither prefix is recognized on your platform, just ask in plain language: *"Use the understand skill to analyze this project."*
 
-- Supported `<platform>` values: `gemini`, `codex`, `opencode`, `pi`, `openclaw`, `vibe`, `vscode`, `hermes`, `cline`, `kimi`, `trae`, `nanobot`, `kiro`, `devin`
+- Supported `<platform>` values: `gemini`, `codex`, `opencode`, `pi`, `openclaw`, `vibe`, `vscode`, `hermes`, `cline`, `kimi`, `trae`, `nanobot`, `kiro`, `devin`, `omp`
+- The `omp` installer links skills into `~/.omp/agent/skills` and leaves existing entries in place. Uninstall removes links that point to their matching bundled skill in the installer checkout.
 - Update later:
   - macOS / Linux: `./install.sh --update`
   - Windows: `& "$HOME/.understand-anything/repo/install.ps1" -Update`
@@ -316,6 +317,7 @@ agy plugin install https://github.com/KnowifyLab/Understand-Anything/tree/main/u
 | Antigravity | ✅ Supported | `agy plugin install` |
 | Gemini CLI | ✅ Supported | `install.sh gemini` |
 | Pi Agent | ✅ Supported | `install.sh pi` |
+| oh-my-pi | ✅ Supported | `install.sh omp` |
 | Vibe CLI | ✅ Supported | `install.sh vibe` |
 | Hermes | ✅ Supported | `install.sh hermes` |
 | Cline | ✅ Supported | `install.sh cline` |
