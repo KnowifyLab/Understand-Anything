@@ -69,6 +69,8 @@ interface ProjectGitSnapshot {
 
 const GIT_TIMEOUT_MS = 5_000;
 const GIT_MAX_BUFFER_BYTES = 4 * 1024 * 1024;
+// Graph nodes still refer to the old path after a rename. Mark both paths as changed.
+const FRESHNESS_DIFF = ["diff", "--name-only", "--no-renames", "-z", "--relative"] as const;
 const PROJECT_PATHSPEC = [
   "--",
   ".",
@@ -157,21 +159,8 @@ async function createProjectGitSnapshot(
     await runGit(projectDir, ["rev-parse", "HEAD"]),
   );
   const [staged, unstaged, untracked] = await Promise.all([
-    runGit(projectDir, [
-      "diff",
-      "--cached",
-      "--name-only",
-      "-z",
-      "--relative",
-      ...PROJECT_PATHSPEC,
-    ]),
-    runGit(projectDir, [
-      "diff",
-      "--name-only",
-      "-z",
-      "--relative",
-      ...PROJECT_PATHSPEC,
-    ]),
+    runGit(projectDir, [...FRESHNESS_DIFF, "--cached", ...PROJECT_PATHSPEC]),
+    runGit(projectDir, [...FRESHNESS_DIFF, ...PROJECT_PATHSPEC]),
     runGit(projectDir, [
       "ls-files",
       "--others",
@@ -241,10 +230,7 @@ async function evaluateGraphFreshness(
   try {
     committedFiles = parseNulDelimitedPaths(
       await runGit(snapshot.projectDir, [
-        "diff",
-        "--name-only",
-        "-z",
-        "--relative",
+        ...FRESHNESS_DIFF,
         graphCommitHash,
         snapshot.headCommitHash,
         ...PROJECT_PATHSPEC,

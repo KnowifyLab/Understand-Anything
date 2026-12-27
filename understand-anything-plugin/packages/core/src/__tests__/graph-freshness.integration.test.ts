@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -140,6 +141,25 @@ describe(
       commitsBehind: 0,
       commitsAhead: 0,
     });
+  });
+
+  it("keeps both paths of a rename before staging, after staging, and after commit", async () => {
+    const { repoDir, baseline } = createRepository();
+    const freshness = () => getGraphFreshness(repoDir, { graphCommitHash: baseline });
+    const changes = {
+      changedFileCount: 2,
+      changedFiles: ["src/index.ts", "src/renamed.ts"],
+    };
+    git(repoDir, "config", "diff.renames", "true");
+    renameSync(join(repoDir, "src/index.ts"), join(repoDir, "src/renamed.ts"));
+    git(repoDir, "add", "--intent-to-add", "src/renamed.ts");
+    await expect(freshness()).resolves.toMatchObject({ status: "dirty", ...changes });
+
+    git(repoDir, "add", "--all");
+    await expect(freshness()).resolves.toMatchObject({ status: "dirty", ...changes });
+
+    git(repoDir, "commit", "-m", "rename");
+    await expect(freshness()).resolves.toMatchObject({ status: "stale", ...changes });
   });
 
   it("deduplicates paths changed in both the index and working tree", async () => {
