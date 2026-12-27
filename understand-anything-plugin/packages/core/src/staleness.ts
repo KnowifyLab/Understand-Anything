@@ -501,6 +501,34 @@ export function mergeGraphUpdate(
     (edge) => !removedNodeIds.has(edge.source) && !removedNodeIds.has(edge.target),
   );
 
+  // Prune permanently deleted node IDs from layers (including containerLabels)
+  // and tour steps so incremental updates never leave dangling references.
+  const newNodeIds = new Set(newNodes.map((node) => node.id));
+  const deletedNodeIds = new Set(
+    [...removedNodeIds].filter((id) => !newNodeIds.has(id)),
+  );
+  const keepNodeId = (id: string) => !deletedNodeIds.has(id);
+
+  const layers = existingGraph.layers.map((layer) => ({
+    ...layer,
+    nodeIds: layer.nodeIds.filter(keepNodeId),
+    ...(layer.containerLabels !== undefined
+      ? {
+          containerLabels: layer.containerLabels
+            .map((label) => ({
+              ...label,
+              nodeIds: label.nodeIds.filter(keepNodeId),
+            }))
+            .filter((label) => label.nodeIds.length > 0),
+        }
+      : {}),
+  }));
+
+  const tour = existingGraph.tour.map((step) => ({
+    ...step,
+    nodeIds: step.nodeIds.filter(keepNodeId),
+  }));
+
   return {
     ...existingGraph,
     project: {
@@ -510,5 +538,7 @@ export function mergeGraphUpdate(
     },
     nodes: [...retainedNodes, ...newNodes],
     edges: [...retainedEdges, ...newEdges],
+    layers,
+    tour,
   };
 }
