@@ -230,12 +230,13 @@ export const DEFAULT_PORT = 3000;
       const result = plugin.analyzeFile("server.ts", code);
 
       expect(result.imports.length).toBeGreaterThanOrEqual(2);
-      expect(result.classes).toHaveLength(1);
-      expect(result.classes[0].name).toBe("Server");
-      expect(result.classes[0].methods).toContain("constructor");
-      expect(result.classes[0].methods).toContain("start");
-      expect(result.classes[0].methods).toContain("stop");
-      expect(result.classes[0].properties).toContain("port");
+      expect(result.classes).toHaveLength(2);
+      const server = result.classes.find((c) => c.name === "Server");
+      expect(server).toBeDefined();
+      expect(server!.methods).toContain("constructor");
+      expect(server!.methods).toContain("start");
+      expect(server!.methods).toContain("stop");
+      expect(server!.properties).toContain("port");
 
       expect(result.functions.some((f) => f.name === "createServer")).toBe(true);
 
