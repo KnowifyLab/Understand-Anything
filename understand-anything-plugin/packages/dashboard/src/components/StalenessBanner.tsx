@@ -5,6 +5,8 @@ import type {
   GraphFreshnessUnknownReason,
 } from "../freshness";
 
+const DISMISSED_STORAGE_KEY = "ua-staleness-dismissed-v1";
+
 interface StalenessBannerProps {
   freshness: DashboardFreshnessReport | null;
 }
@@ -161,11 +163,67 @@ export function buildFreshnessBanner(
   };
 }
 
+/**
+ * Identifies the warning by status and commits, so a dismissed banner returns
+ * once a graph or HEAD changes.
+ */
+export function freshnessDismissalKey(
+  freshness: DashboardFreshnessReport,
+): string {
+  const { knowledge, domain } = freshness.graphs;
+  return JSON.stringify(
+    [knowledge, domain].map((result) =>
+      result
+        ? [
+            result.status === "unknown" ? result.reason : result.status,
+            result.graphCommitHash ?? null,
+            result.headCommitHash ?? null,
+          ]
+        : null,
+    ),
+  );
+}
+
+function readDismissedKey(): string | null {
+  try {
+    return window.localStorage.getItem(DISMISSED_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function rememberDismissedKey(
+  freshness: DashboardFreshnessReport,
+  key: string,
+): void {
+  // Without a commit hash the key would match unrelated failures in later
+  // sessions, so those dismissals only last until the page is reloaded.
+  const { knowledge, domain } = freshness.graphs;
+  const hasCommit = [knowledge, domain].some(
+    (result) => result?.graphCommitHash || result?.headCommitHash,
+  );
+  if (!hasCommit) return;
+  try {
+    window.localStorage.setItem(DISMISSED_STORAGE_KEY, key);
+  } catch {
+    // Storage can be blocked; the banner still closes for this page.
+  }
+}
+
 export default function StalenessBanner({ freshness }: StalenessBannerProps) {
   const [expanded, setExpanded] = useState(false);
+  const [dismissedKey, setDismissedKey] = useState(readDismissedKey);
   const content = buildFreshnessBanner(freshness);
 
-  if (!content) return null;
+  if (!freshness || !content) return null;
+
+  const dismissalKey = freshnessDismissalKey(freshness);
+  if (dismissedKey === dismissalKey) return null;
+
+  const dismiss = () => {
+    rememberDismissedKey(freshness, dismissalKey);
+    setDismissedKey(dismissalKey);
+  };
 
   const hasFiles = content.changedFiles.length > 0;
   const visibleFiles = content.changedFiles.slice(0, 8);
@@ -173,36 +231,60 @@ export default function StalenessBanner({ freshness }: StalenessBannerProps) {
 
   return (
     <div className="bg-amber-950/30 border-b border-amber-700 text-amber-100 text-sm">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((prev) => !prev)}
-        className="w-full flex items-start gap-3 px-5 py-3 text-left hover:bg-amber-900/10 transition-colors"
-      >
-        <svg
-          className="w-4 h-4 shrink-0 mt-0.5 text-amber-400"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
+      <div className="flex items-start">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((prev) => !prev)}
+          className="flex-1 min-w-0 flex items-start gap-3 pl-5 pr-3 py-3 text-left hover:bg-amber-900/10 transition-colors"
         >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={2}
-            d="M12 9v2m0 4h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"
-          />
-        </svg>
-        <span className="flex-1 min-w-0">
-          <span className="block font-semibold">{content.title}</span>
-          <span className="block text-amber-100/80">{content.summary}</span>
-          <span className="block text-amber-100/70">{content.action}</span>
-        </span>
-        {hasFiles && (
-          <span className="text-xs text-amber-300/70 shrink-0">
-            {expanded ? "hide files" : "show files"}
+          <svg
+            className="w-4 h-4 shrink-0 mt-0.5 text-amber-400"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M12 9v2m0 4h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"
+            />
+          </svg>
+          <span className="flex-1 min-w-0">
+            <span className="block font-semibold">{content.title}</span>
+            <span className="block text-amber-100/80">{content.summary}</span>
+            <span className="block text-amber-100/70">{content.action}</span>
           </span>
-        )}
-      </button>
+          {hasFiles && (
+            <span className="text-xs text-amber-300/70 shrink-0">
+              {expanded ? "hide files" : "show files"}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={dismiss}
+          aria-label="Dismiss until the graph or HEAD changes"
+          title="Dismiss until the graph or HEAD changes"
+          className="shrink-0 mt-2 mr-4 p-1.5 text-amber-300/70 hover:text-amber-100 transition-colors"
+        >
+          <svg
+            className="w-4 h-4"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M6 18L18 6M6 6l12 12"
+            />
+          </svg>
+        </button>
+      </div>
 
       {expanded && hasFiles && (
         <div className="px-5 pb-3">

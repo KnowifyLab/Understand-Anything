@@ -1,9 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   DashboardFreshnessReport,
   GraphFreshnessResult,
 } from "../../freshness";
-import { buildFreshnessBanner } from "../StalenessBanner";
+import StalenessBanner, {
+  buildFreshnessBanner,
+  freshnessDismissalKey,
+} from "../StalenessBanner";
 
 const fresh: GraphFreshnessResult = {
   status: "fresh",
@@ -165,5 +170,65 @@ describe("buildFreshnessBanner", () => {
       summary: "The dashboard could not refresh graph freshness data.",
       changedFiles: [],
     });
+  });
+});
+
+describe("dismissing the banner", () => {
+  const stale = (graph: string, head: string): GraphFreshnessResult => ({
+    status: "stale",
+    relation: "behind",
+    graphCommitHash: graph.repeat(40),
+    headCommitHash: head.repeat(40),
+    changedFileCount: 1,
+    changedFiles: ["src/auth.ts"],
+    commitsBehind: 1,
+    commitsAhead: 0,
+  });
+  const renderWithDismissed = (
+    freshness: DashboardFreshnessReport,
+    dismissedKey: string | null,
+  ) => {
+    vi.stubGlobal("window", { localStorage: { getItem: () => dismissedKey } });
+    return renderToStaticMarkup(createElement(StalenessBanner, { freshness }));
+  };
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("offers a dismiss button and stays hidden after a reload", () => {
+    const freshness = report(stale("a", "b"));
+
+    expect(renderWithDismissed(freshness, null)).toContain(
+      'aria-label="Dismiss until the graph or HEAD changes"',
+    );
+    expect(
+      renderWithDismissed(freshness, freshnessDismissalKey(freshness)),
+    ).toBe("");
+  });
+
+  it("returns when the graph, HEAD, or status changes", () => {
+    const dismissed = freshnessDismissalKey(report(stale("a", "b")));
+
+    for (const changed of [
+      report(stale("a", "c")),
+      report(stale("c", "b")),
+      report(stale("a", "b"), stale("a", "b")),
+      report({ status: "unknown", reason: "git-command-timeout" }),
+    ]) {
+      expect(renderWithDismissed(changed, dismissed)).not.toBe("");
+    }
+  });
+
+  it("still renders when browser storage is blocked", () => {
+    vi.stubGlobal("window", {
+      get localStorage() {
+        throw new Error("blocked");
+      },
+    });
+
+    expect(
+      renderToStaticMarkup(
+        createElement(StalenessBanner, { freshness: report(stale("a", "b")) }),
+      ),
+    ).toContain("Knowledge graph may be stale");
   });
 });
