@@ -825,6 +825,34 @@ describe("MakefileParser edge cases", () => {
     const result = parser.analyzeFile("Makefile", content);
     expect(result.steps!.map(s => s.name)).toEqual(["build"]);
   });
+
+  it("extracts targets that are file paths", () => {
+    const content = "bin/app: main.go\n\tgo build -o bin/app\n\n./dist/app.js: src/app.ts\n\ttsc\n";
+    const result = parser.analyzeFile("Makefile", content);
+    expect(result.steps).toEqual([
+      { name: "bin/app", lineRange: [1, 3] },
+      { name: "./dist/app.js", lineRange: [4, 6] },
+    ]);
+  });
+
+  it("extracts every target of a rule that names several", () => {
+    const content = "build test: deps\n\techo $@\n\nparser.c parser.h &: parser.y\n\tbison parser.y\n";
+    const result = parser.analyzeFile("Makefile", content);
+    expect(result.steps!.map(s => s.name)).toEqual(["build", "test", "parser.c", "parser.h"]);
+  });
+
+  it("leaves out pattern rules, variable names and directives", () => {
+    const content = [
+      "include config:local.mk",
+      "vpath %.c src:lib",
+      "%.o: %.c",
+      "\tcc -c $<",
+      "$(BIN) app: main.o",
+      "\tcc -o $@ $^",
+    ].join("\n");
+    const result = parser.analyzeFile("Makefile", content);
+    expect(result.steps!.map(s => s.name)).toEqual(["app"]);
+  });
 });
 
 describe("ShellParser edge cases", () => {
