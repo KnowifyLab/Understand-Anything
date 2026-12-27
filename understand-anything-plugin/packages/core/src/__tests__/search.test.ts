@@ -224,6 +224,81 @@ describe("SearchEngine", () => {
     }
   });
 
+  it("prefers files, modules and classes over functions for summary-only matches", () => {
+    const engine = new SearchEngine([
+      makeNode({ id: "function:store.go:Close", name: "Close", type: "function", filePath: "internal/store/store.go", summary: "Close closes the sqlite database" }),
+      makeNode({ id: "function:store.go:Open", name: "Open", type: "function", filePath: "internal/store/store.go", summary: "Open opens the sqlite database" }),
+      makeNode({ id: "function:store.go:Exec", name: "Exec", type: "function", filePath: "internal/store/store.go", summary: "Exec runs a sqlite statement" }),
+      makeNode({ id: "class:store.go:Store", name: "Store", type: "class", filePath: "internal/store/store.go", summary: "SQLite store wrapper" }),
+      makeNode({ id: "module:internal/store", name: "store", type: "module", filePath: "internal/store/index.ts", summary: "SQLite storage module" }),
+      makeNode({ id: "file:store.go", name: "store.go", type: "file", filePath: "internal/store/store.go", summary: "SQLite persistence layer for users" }),
+    ]);
+    const results = engine.search("sqlite");
+    expect(results).toHaveLength(6);
+    const ids = results.map((result) => result.nodeId);
+    const fileIndex = ids.indexOf("file:store.go");
+    const moduleIndex = ids.indexOf("module:internal/store");
+    const classIndex = ids.indexOf("class:store.go:Store");
+    expect(fileIndex).toBe(0);
+    expect(moduleIndex).toBeLessThan(classIndex);
+    expect(classIndex).toBeLessThan(ids.indexOf("function:store.go:Close"));
+    expect(classIndex).toBeLessThan(ids.indexOf("function:store.go:Exec"));
+    expect(classIndex).toBeLessThan(ids.indexOf("function:store.go:Open"));
+    for (const result of results) {
+      expect(result.matchedFields).toEqual(["summary"]);
+      expect(result.score).toBeGreaterThanOrEqual(0.2);
+      expect(result.score).toBeLessThanOrEqual(1);
+    }
+    const scores = results.map((result) => result.score);
+    expect(scores).toEqual([...scores].sort((a, b) => a - b));
+  });
+
+  it("ranks tag matches above summary-only matches with comparable BM25 scores", () => {
+    const engine = new SearchEngine([
+      makeNode({
+        id: "function:cache:evict",
+        name: "Evict",
+        type: "function",
+        summary: "Removes expired entries from the cache when the configured limit is reached during scheduled maintenance",
+        tags: ["billing"],
+      }),
+      makeNode({
+        id: "function:cache:sweep",
+        name: "Sweep",
+        type: "function",
+        summary: "billing billing",
+        tags: [],
+      }),
+    ]);
+    const results = engine.search("billing");
+    expect(results.map((result) => result.nodeId)).toEqual(["function:cache:evict", "function:cache:sweep"]);
+    expect(results[0].matchedFields).toEqual(["tags"]);
+    expect(results[1].matchedFields).toEqual(["summary"]);
+    expect(results[0].rawScore).toBeLessThan(results[1].rawScore!);
+    expect(results[0].score).toBeLessThan(results[1].score);
+    expect(results[0].score).toBeGreaterThanOrEqual(0.2);
+    expect(results[1].score).toBeLessThanOrEqual(1);
+  });
+
+  it("keeps exact, prefix, and non-exact results in non-overlapping score tiers", () => {
+    const engine = new SearchEngine([
+      ...sampleNodes,
+      makeNode({ id: "file:store.go", name: "store.go", type: "file", filePath: "internal/store/store.go", summary: "SQLite persistence layer" }),
+      makeNode({ id: "function:store.go:Init", name: "Init", type: "function", filePath: "internal/store/store.go", summary: "Opens the sqlite database" }),
+    ]);
+    const exact = engine.search("UserModel")[0];
+    expect(exact).toMatchObject({ nodeId: "user-model", score: 0 });
+    const prefixResults = engine.search("store");
+    expect(prefixResults[0]).toMatchObject({ nodeId: "file:store.go" });
+    expect(prefixResults[0].score).toBeGreaterThan(0);
+    expect(prefixResults[0].score).toBeLessThanOrEqual(0.18);
+    const summaryOnly = engine.search("sqlite");
+    expect(summaryOnly[0].nodeId).toBe("file:store.go");
+    expect(summaryOnly.every((result) => result.score >= 0.2 && result.score <= 1)).toBe(true);
+    const scores = summaryOnly.map((result) => result.score);
+    expect(scores).toEqual([...scores].sort((a, b) => a - b));
+  });
+
   it("can updateNodes and re-index", () => {
     const engine = new SearchEngine(sampleNodes);
 
