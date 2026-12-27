@@ -3550,6 +3550,39 @@ export const phpTests = () => describe('extract-import-map.mjs — PHP resolver'
       'src/Foo/Baz.php',
     ]);
   });
+
+  it('reads autoload-dev and directories written with a leading ./', async () => {
+    projectRoot = setupTree({
+      'composer.json': JSON.stringify({
+        autoload: { 'psr-4': { 'App\\': './src/' } },
+        'autoload-dev': { 'psr-4': { 'Tests\\': 'tests/', 'App\\': './support' } },
+      }),
+      'src/Cart.php': `<?php\nnamespace App;\n\nuse App\\User;\n\nclass Cart { }\n`,
+      'src/User.php': `<?php\nnamespace App;\nclass User { }\n`,
+      'tests/CartTest.php': `<?php\nnamespace Tests;\n\nuse App\\Cart;\nuse App\\Fake;\nuse Tests\\TestCase;\n\nclass CartTest extends TestCase { }\n`,
+      'tests/TestCase.php': `<?php\nnamespace Tests;\nclass TestCase { }\n`,
+      'support/Fake.php': `<?php\nnamespace App;\nclass Fake { }\n`,
+    });
+
+    const result = await runExtraction(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'composer.json', language: 'json', fileCategory: 'config' },
+        { path: 'src/Cart.php', language: 'php', fileCategory: 'code' },
+        { path: 'src/User.php', language: 'php', fileCategory: 'code' },
+        { path: 'tests/CartTest.php', language: 'php', fileCategory: 'code' },
+        { path: 'tests/TestCase.php', language: 'php', fileCategory: 'code' },
+        { path: 'support/Fake.php', language: 'php', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.output.importMap['src/Cart.php']).toEqual(['src/User.php']);
+    expect(result.output.importMap['tests/CartTest.php']).toEqual([
+      'src/Cart.php',
+      'support/Fake.php',
+      'tests/TestCase.php',
+    ]);
+  });
 });
 
 export const rustTests = () => describe('extract-import-map.mjs — Rust resolver', () => {

@@ -2301,8 +2301,8 @@ export function resolveRubyImport({ kind, source }, file, ctx) {
 // PHP resolver
 //
 // PHP's `use Vendor\Pkg\Class;` is namespace-based. Composer's PSR-4
-// autoload map (`composer.json` -> autoload.psr-4) declares which directory
-// holds the files for each namespace prefix, e.g.:
+// autoload map (`composer.json` -> autoload and autoload-dev psr-4) declares
+// which directory holds the files for each namespace prefix, e.g.:
 //   { "App\\": "src/" }  means App\Foo\Bar lives at src/Foo/Bar.php
 //
 // Resolution:
@@ -2333,14 +2333,15 @@ function parseComposerAutoloadText(raw) {
     return null;
   }
   const out = new Map();
-  const psr4 = parsed?.autoload?.['psr-4'];
-  if (!psr4 || typeof psr4 !== 'object') return out;
-  for (const [prefix, target] of Object.entries(psr4)) {
+  // `autoload-dev` maps test namespaces, such as Laravel's `Tests\`
+  const entries = [parsed?.autoload, parsed?.['autoload-dev']]
+    .flatMap(section => Object.entries(section?.['psr-4'] ?? {}));
+  for (const [prefix, target] of entries) {
     const targets = Array.isArray(target) ? target : [target];
     // Normalize each dir to posix, strip leading `./`, strip trailing `/`
     const normalized = targets
       .filter(t => typeof t === 'string')
-      .map(t => toPosix(t).replace(/\/$/, ''));
+      .map(t => toPosix(t).replace(/^\.(?:\/|$)/, '').replace(/\/$/, ''));
     // Ensure non-empty prefixes end with a backslash so the
     // longest-prefix-match does not accidentally split mid-segment
     // ("App" vs "Application"). Preserve the empty prefix as-is — it's
@@ -2348,14 +2349,14 @@ function parseComposerAutoloadText(raw) {
     // "any namespace resolves under this dir". Appending `\` would
     // convert it into a prefix that matches nothing.
     const normalizedPrefix = prefix === '' || prefix.endsWith('\\') ? prefix : prefix + '\\';
-    out.set(normalizedPrefix, normalized);
+    out.set(normalizedPrefix, [...(out.get(normalizedPrefix) ?? []), ...normalized]);
   }
   return out;
 }
 
 /**
  * Load every `composer.json` discovered in the input file list and parse
- * each's `autoload.psr-4` section. Returns Map<dirPath, autoloadMap>
+ * each's `psr-4` sections. Returns Map<dirPath, autoloadMap>
  * keyed by the project-relative POSIX directory containing the
  * composer.json (empty string for a root-level composer.json).
  *
