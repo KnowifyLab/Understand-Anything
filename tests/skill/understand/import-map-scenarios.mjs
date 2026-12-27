@@ -3802,6 +3802,28 @@ export const dartTests = () => describe('extract-import-map.mjs — Dart resolve
       'lib/widgets/chip.dart',
     ]);
   });
+
+  it('resolves the files a library re-exports', async () => {
+    projectRoot = setupTree({
+      'lib/shop.dart': `export 'src/cart.dart';\nexport 'src/user.dart' show User;\nexport 'package:meta/meta.dart';\n`,
+      'lib/src/cart.dart': `class Cart {}\n`,
+      'lib/src/user.dart': `class User {}\n`,
+    });
+
+    const result = await runExtraction(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'lib/shop.dart', language: 'dart', fileCategory: 'code' },
+        { path: 'lib/src/cart.dart', language: 'dart', fileCategory: 'code' },
+        { path: 'lib/src/user.dart', language: 'dart', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.output.importMap['lib/shop.dart']).toEqual([
+      'lib/src/cart.dart',
+      'lib/src/user.dart',
+    ]);
+  });
 });
 
 export const resilienceTests = () => describe('extract-import-map.mjs — per-file failure resilience', () => {
