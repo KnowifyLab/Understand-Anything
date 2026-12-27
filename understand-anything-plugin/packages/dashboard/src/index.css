@@ -241,6 +241,11 @@ body {
   background-color: var(--color-root) !important;
 }
 
+/* Leave the lower layer cards reachable on narrow screens in every graph view. */
+.react-flow__minimap {
+  @apply max-sm:hidden;
+}
+
 /* Light theme overrides */
 [data-theme="light"] {
   color-scheme: light;
