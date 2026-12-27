@@ -14,6 +14,7 @@ import ExportMenu from "./components/ExportMenu";
 import PersonaSelector from "./components/PersonaSelector";
 import ProjectOverview from "./components/ProjectOverview";
 import FileExplorer from "./components/FileExplorer";
+import ResizableSidebar from "./components/ResizableSidebar";
 import WarningBanner from "./components/WarningBanner";
 import AnalysisBanner from "./components/AnalysisBanner";
 import StalenessBanner from "./components/StalenessBanner";
@@ -722,10 +723,8 @@ function DashboardContent({
           </div>
         </div>
 
-        {/* Right sidebar — telescopes at narrower widths */}
-        <aside className="w-[260px] md:w-[300px] lg:w-[360px] shrink-0 bg-surface border-l border-border-subtle overflow-auto">
-          {sidebarContent}
-        </aside>
+        {/* Right sidebar — resizable; width is persisted in localStorage */}
+        <ResizableSidebar>{sidebarContent}</ResizableSidebar>
 
         {/* Code viewer slide-up overlay (collapsed state) */}
         {codeViewerOpen && !codeViewerExpanded && (
