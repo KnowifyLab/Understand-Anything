@@ -32,6 +32,14 @@ def resolve_ua_dir(root: Path) -> Path:
 # ---------------------------------------------------------------------------
 WIKILINK_RE = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]")
 FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
+# A YAML list as the text after "key:": [a, "b c"], which may wrap over indented
+# lines, or one "- a" per line
+INLINE_LIST_RE = re.compile(
+    r"\s*\[((?:[^\[\]\n]|\n(?=[\s\]]))*)\][ \t]*(?:#.*)?$", re.MULTILINE
+)
+BLOCK_LIST_RE = re.compile(r"[ \t]*(?:#.*)?(?:\n[ \t]*(?:-(?!\S).*|#.*)?$)+", re.MULTILINE)
+BLOCK_ITEM_RE = re.compile(r"^[ \t]*-(?!\S)(.*)$", re.MULTILINE)
+YAML_COMMENT_RE = re.compile(r"\s#(?:[ \t].*)?$", re.MULTILINE)
 CODE_BLOCK_RE = re.compile(r"```(\w*)")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)$", re.MULTILINE)
 INDEX_SECTION_RE = re.compile(r"^##\s+(.+)$", re.MULTILINE)
@@ -104,16 +112,41 @@ def detect_format(root: Path) -> dict:
 # Markdown extraction helpers
 # ---------------------------------------------------------------------------
 
+def join_yaml_list(value: str) -> str | None:
+    """Return the YAML list that `value` starts with as "a, b", else None."""
+    inline = INLINE_LIST_RE.match(value)
+    block = BLOCK_LIST_RE.match(value)
+    if inline:
+        items = re.sub(r"\n\s*", " ", YAML_COMMENT_RE.sub("", inline.group(1))).split(",")
+    elif block:
+        items = BLOCK_ITEM_RE.findall(YAML_COMMENT_RE.sub("", block.group()))
+        if not items:
+            return None
+    else:
+        return None
+    # "llm #note" has a comment, a leading "#" is part of a "#tag"
+    items = [re.sub(r"\s#.*", "", item.strip()).strip().strip("\"'") for item in items]
+    return ", ".join(items)
+
+
 def extract_frontmatter(text: str) -> dict:
-    """Extract YAML frontmatter as a simple key-value dict."""
+    """Extract YAML frontmatter as a simple key-value dict.
+
+    A `tags` list comes back comma-separated, the same as `tags: a, b`.
+    """
     m = FRONTMATTER_RE.match(text)
     if not m:
         return {}
     fm = {}
-    for line in m.group(1).split("\n"):
+    lines = m.group(1).split("\n")
+    for i, line in enumerate(lines):
         if ":" in line:
             key, _, val = line.partition(":")
             fm[key.strip()] = val.strip().strip('"').strip("'")
+            if key.strip() == "tags":
+                tags = join_yaml_list("\n".join([val, *lines[i + 1:]]))
+                if tags is not None:
+                    fm["tags"] = tags
     return fm
 
 
