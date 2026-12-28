@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { aggregateContainerEdges, indexContainerEdges } from "../edgeAggregation";
-import type { GraphEdge, EdgeType } from "@understand-anything/core/types";
+import { aggregateContainerEdges, findCrossLayerEdges, indexContainerEdges } from "../edgeAggregation";
+import type { GraphEdge, EdgeType, KnowledgeGraph } from "@understand-anything/core/types";
 
 const ce = (source: string, target: string, type: EdgeType = "calls"): GraphEdge => ({
   source,
@@ -83,5 +83,88 @@ describe("aggregateContainerEdges", () => {
     ]);
     const r = aggregateContainerEdges([ce("a", "b"), ce("c", "d")], m);
     expect(r.interContainerAggregated).toHaveLength(2);
+  });
+});
+
+describe("findCrossLayerEdges", () => {
+  const sampleGraph = (): KnowledgeGraph => ({
+    version: "1.0.0",
+    project: {
+      name: "demo",
+      languages: ["typescript"],
+      frameworks: [],
+      description: "",
+      analyzedAt: "2026-01-01T00:00:00Z",
+      gitCommitHash: "abc",
+    },
+    nodes: [
+      { id: "n1", type: "config", name: "urls_tenant.py", summary: "", tags: [], complexity: "simple" },
+      { id: "n2", type: "concept", name: "ExtensionRegistry", summary: "", tags: [], complexity: "moderate" },
+      { id: "n3", type: "file", name: "bootstrap.py", summary: "", tags: [], complexity: "simple" },
+      { id: "n4", type: "file", name: "unrelated.py", summary: "", tags: [], complexity: "simple" },
+    ],
+    edges: [
+      { source: "n1", target: "n2", type: "calls", direction: "forward", weight: 0.9, description: "Mounts dynamic extension URLs" },
+      { source: "n2", target: "n3", type: "depends_on", direction: "forward", weight: 0.7 },
+      { source: "n1", target: "n3", type: "imports", direction: "forward", weight: 0.5 }, // same layer
+      { source: "n4", target: "n2", type: "calls", direction: "forward", weight: 0.5 }, // other layer
+    ],
+    layers: [
+      { id: "L1", name: "Runtime", description: "", nodeIds: ["n1", "n3"] },
+      { id: "L2", name: "Registries", description: "", nodeIds: ["n2"] },
+      { id: "L3", name: "Other", description: "", nodeIds: ["n4"] },
+    ],
+    tour: [],
+  });
+
+  it("returns exact outbound and inbound pairs normalized to the active layer", () => {
+    const result = findCrossLayerEdges(sampleGraph(), "L1", "L2");
+    expect(result).toEqual([
+      {
+        localNodeId: "n3",
+        localNodeName: "bootstrap.py",
+        remoteNodeId: "n2",
+        remoteNodeName: "ExtensionRegistry",
+        direction: "in",
+        type: "depends_on",
+      },
+      {
+        localNodeId: "n1",
+        localNodeName: "urls_tenant.py",
+        remoteNodeId: "n2",
+        remoteNodeName: "ExtensionRegistry",
+        direction: "out",
+        type: "calls",
+        description: "Mounts dynamic extension URLs",
+      },
+    ]);
+  });
+
+  it("returns empty array when either layer is missing or has no crossing edges", () => {
+    const g = sampleGraph();
+    expect(findCrossLayerEdges(g, "L1", "missing")).toEqual([]);
+    expect(findCrossLayerEdges(g, "L1", "L3")).toEqual([]);
+  });
+
+  it("marks bidirectional edges as 'both' and honors optional nodesById map", () => {
+    const g = sampleGraph();
+    g.edges.push({
+      source: "n1",
+      target: "n4",
+      type: "related",
+      direction: "bidirectional",
+      weight: 0.5,
+    });
+    const nodesById = new Map(g.nodes.map((n) => [n.id, n]));
+    expect(findCrossLayerEdges(g, "L1", "L3", nodesById)).toEqual([
+      {
+        localNodeId: "n1",
+        localNodeName: "urls_tenant.py",
+        remoteNodeId: "n4",
+        remoteNodeName: "unrelated.py",
+        direction: "both",
+        type: "related",
+      },
+    ]);
   });
 });
