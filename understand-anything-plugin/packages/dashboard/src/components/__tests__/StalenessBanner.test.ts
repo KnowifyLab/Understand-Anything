@@ -3,7 +3,10 @@ import type {
   DashboardFreshnessReport,
   GraphFreshnessResult,
 } from "../../freshness";
-import { buildFreshnessBanner } from "../StalenessBanner";
+import {
+  buildFreshnessBanner,
+  buildFreshnessCopyText,
+} from "../StalenessBanner";
 
 const fresh: GraphFreshnessResult = {
   status: "fresh",
@@ -165,5 +168,44 @@ describe("buildFreshnessBanner", () => {
       summary: "The dashboard could not refresh graph freshness data.",
       changedFiles: [],
     });
+  });
+
+  it("formats AI/GitHub-friendly copy text with and without affected files", () => {
+    expect(
+      buildFreshnessCopyText({
+        title: "Knowledge graph freshness could not be verified",
+        summary: "The dashboard could not refresh graph freshness data.",
+        action: "Refocus the window to retry the freshness check.",
+        changedFiles: [],
+      }),
+    ).toBe(
+      [
+        "Knowledge graph freshness could not be verified",
+        "",
+        "The dashboard could not refresh graph freshness data.",
+        "Refocus the window to retry the freshness check.",
+        "",
+        "Affected files: None",
+      ].join("\n"),
+    );
+
+    expect(
+      buildFreshnessCopyText({
+        title: "Knowledge graph may be stale",
+        summary: "The knowledge graph is 1 project commit behind HEAD; 1 file has changed since analysis.",
+        action: "Run /understand to refresh it before relying on impact or onboarding answers.",
+        changedFiles: ["src/auth.ts"],
+      }),
+    ).toBe(
+      [
+        "Knowledge graph may be stale",
+        "",
+        "The knowledge graph is 1 project commit behind HEAD; 1 file has changed since analysis.",
+        "Run /understand to refresh it before relying on impact or onboarding answers.",
+        "",
+        "Affected files:",
+        "- `src/auth.ts`",
+      ].join("\n"),
+    );
   });
 });
