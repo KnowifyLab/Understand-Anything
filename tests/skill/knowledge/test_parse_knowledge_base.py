@@ -81,6 +81,79 @@ class TestFindMarkdownCaseInsensitive(unittest.TestCase):
         self.assertTrue(found.is_file())
 
 
+class TestFrontmatterTags(unittest.TestCase):
+    """Frontmatter tags must reach the article node as clean, separate tags."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="ua-pkb-tags-"))
+        (self.tmp / "index.md").write_text("# Wiki\n", encoding="utf-8")
+        (self.tmp / "log.md").write_text("# Log\n", encoding="utf-8")
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _tags(self, frontmatter: str, newline: str = "\n") -> list[str]:
+        text = f"---\n{frontmatter}\n---\n# Note\n\nText.\n"
+        (self.tmp / "note.md").write_bytes(text.replace("\n", newline).encode("utf-8"))
+        manifest = pkb.parse_wiki(self.tmp)
+        return next(n["tags"] for n in manifest["nodes"] if n["id"] == "article:note")
+
+    def _assert_tags(self, cases: list[tuple[str, list[str]]]) -> None:
+        for frontmatter, expected in cases:
+            for newline in ("\n", "\r\n"):
+                with self.subTest(frontmatter=frontmatter, newline=newline):
+                    self.assertEqual(self._tags(frontmatter, newline), expected)
+
+    def test_inline_list(self) -> None:
+        self._assert_tags([
+            ("tags: [llm, architecture]", ["architecture", "llm"]),
+            ("tags: [llm]", ["llm"]),
+            ("tags: []", []),
+            ("tags: [\"llm\", 'deep learning', c#,]", ["c#", "deep learning", "llm"]),
+            ("tags: [нейросети, 机器学习]", ["нейросети", "机器学习"]),
+            ("tags: [#llm, #math] # topics", ["#llm", "#math"]),
+            ("tags: [llm, math]\naliases: [other]", ["llm", "math"]),
+        ])
+
+    def test_inline_list_wrapped_over_lines(self) -> None:
+        self._assert_tags([
+            ("tags: [\n  llm, # models, mostly\n  math\n]", ["llm", "math"]),
+            ("tags:\n  [\n    llm,\n    math,\n  ]\ntitle: Note", ["llm", "math"]),
+        ])
+
+    def test_block_list(self) -> None:
+        self._assert_tags([
+            ("tags:\n  - llm\n  - ai/agents\ntitle: Note", ["ai/agents", "llm"]),
+            ("tags:\n- llm\n- math\naliases:\n- other", ["llm", "math"]),
+            ("tags: # topics\n  - \"llm\" # models\n\n  # - draft\n  - 'deep learning'",
+             ["deep learning", "llm"]),
+            ("tags:\n  - #llm\n  - topic:math", ["#llm", "topic:math"]),
+            ("tags:\naliases:\n  - other", []),
+        ])
+
+    def test_plain_values_are_unchanged(self) -> None:
+        self._assert_tags([
+            ("tags: llm", ["llm"]),
+            ("tags: llm, deep learning", ["deep learning", "llm"]),
+            ('tags: "llm, math"', ["llm", "math"]),
+            ("tags: #llm, #math", ["#llm", "#math"]),
+            ("tags: [[llm]], [[math]]", ["[[llm]]", "[[math]]"]),
+            ("tags:", []),
+        ])
+
+    def test_other_fields_are_unchanged(self) -> None:
+        text = (
+            "---\ntitle: \"Attention: a guide\"\ncategory: [draft]\n"
+            "aliases:\n  - Attn\nurl: https://example.com/a\n---\n"
+        )
+        self.assertEqual(pkb.extract_frontmatter(text), {
+            "title": "Attention: a guide",
+            "category": "[draft]",
+            "aliases": "",
+            "url": "https://example.com/a",
+        })
+
+
 class TestTitleCaseWiki(unittest.TestCase):
     """A wiki using Index.md / Log.md must parse the same as index.md / log.md."""
 
