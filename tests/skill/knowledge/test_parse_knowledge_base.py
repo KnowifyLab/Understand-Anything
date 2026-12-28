@@ -10,6 +10,7 @@ Run from the repo root:
 from __future__ import annotations
 
 import importlib.util
+import json
 import shutil
 import sys
 import tempfile
@@ -155,6 +156,43 @@ class TestTitleCaseWiki(unittest.TestCase):
         }
         self.assertNotIn("article:maps/overview", related)
         self.assertTrue(any("maps/overview" in w for w in manifest["warnings"]))
+
+
+class TestRawSources(unittest.TestCase):
+    def test_same_stem_sources_survive_merge(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wiki = root / "wiki"
+            wiki.mkdir()
+            for page in ("index", "one", "two"):
+                (wiki / f"{page}.md").write_text(f"# {page}\n", encoding="utf-8")
+
+            raw = root / "raw"
+            (raw / "archive").mkdir(parents=True)
+            paths = ["report", "report.pdf", "report.docx", "report.pdf.txt", "archive/report.pdf"]
+            for path in paths:
+                (raw / path).touch()
+
+            manifest = pkb.parse_wiki(root)
+            sources = [n for n in manifest["nodes"] if n["type"] == "source"]
+            ids = {Path(n["filePath"]): n["id"] for n in sources}
+            self.assertEqual(len(set(ids.values())), len(paths))
+            # A full filename can itself be another source's unambiguous stem.
+            self.assertEqual(ids[Path("raw/report.pdf.txt")], "source:report.pdf")
+            self.assertEqual(
+                ids[Path("raw/archive/report.pdf")], f"source:{Path('archive/report')}"
+            )
+
+            intermediate = root / ".ua" / "intermediate"
+            intermediate.mkdir(parents=True)
+            (intermediate / "scan-manifest.json").write_text(
+                json.dumps(manifest), encoding="utf-8"
+            )
+            graph = mkg.merge(root)
+            self.assertCountEqual(
+                [n["filePath"] for n in graph["nodes"] if n["type"] == "source"],
+                [str(Path("raw") / path) for path in paths],
+            )
 
 
 class TestLowercaseWikiStillWorks(unittest.TestCase):

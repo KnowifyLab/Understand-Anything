@@ -19,6 +19,7 @@ import json
 import os
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 
@@ -484,22 +485,30 @@ def parse_wiki(root: Path) -> dict:
 
     # --- Build source nodes from raw/ ---
     if raw_root.is_dir():
-        for raw_file in sorted(raw_root.rglob("*")):
-            if raw_file.is_file() and not raw_file.name.startswith("."):
-                rel_raw = raw_file.relative_to(root)
-                ext = raw_file.suffix.lower()
-                size_kb = raw_file.stat().st_size / 1024
-                source_id = f"source:{raw_file.relative_to(raw_root).with_suffix('')}"
-                nodes.append({
-                    "id": source_id,
-                    "type": "source",
-                    "name": raw_file.name,
-                    "filePath": str(rel_raw),
-                    "summary": f"Raw source ({ext or 'unknown'}, {size_kb:.0f} KB)",
-                    "tags": ["raw", ext.lstrip(".") or "unknown"],
-                    "complexity": "simple",
-                })
-                stats["sources"] += 1
+        raw_paths = sorted(
+            p.relative_to(raw_root) for p in raw_root.rglob("*")
+            if p.is_file() and not p.name.startswith(".")
+        )
+        stem_counts = Counter(str(p.with_suffix("")) for p in raw_paths)
+        for path in raw_paths:
+            raw_file = raw_root / path
+            rel_raw = raw_file.relative_to(root)
+            ext = raw_file.suffix.lower()
+            size_kb = raw_file.stat().st_size / 1024
+            stem = str(path.with_suffix(""))
+            # Keep unambiguous IDs. The ./ prefix separates full filenames
+            # from legacy stems (e.g. report.pdf vs the stem of report.pdf.txt).
+            source_id = f"source:./{path.as_posix()}" if stem_counts[stem] > 1 else f"source:{stem}"
+            nodes.append({
+                "id": source_id,
+                "type": "source",
+                "name": raw_file.name,
+                "filePath": str(rel_raw),
+                "summary": f"Raw source ({ext or 'unknown'}, {size_kb:.0f} KB)",
+                "tags": ["raw", ext.lstrip(".") or "unknown"],
+                "complexity": "simple",
+            })
+            stats["sources"] += 1
 
     # --- Compute backlinks ---
     backlink_map: dict[str, list[str]] = {}
