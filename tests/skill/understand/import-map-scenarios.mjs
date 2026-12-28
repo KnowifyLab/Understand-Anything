@@ -3611,6 +3611,68 @@ export const rustTests = () => describe('extract-import-map.mjs — Rust resolve
 
     expect(result.output.importMap['src/inner/mod.rs']).toEqual(['src/sibling.rs']);
   });
+
+  async function rustImportMap(tree) {
+    projectRoot = setupTree(tree);
+    const files = Object.keys(tree).map(path => ({ path, language: 'rust', fileCategory: 'code' }));
+    return (await runExtraction(projectRoot, { projectRoot, files })).output.importMap;
+  }
+
+  it('resolves modules of a file that is not mod.rs from its own directory', async () => {
+    const importMap = await rustImportMap({
+      'src/lib.rs': `mod config;\nmod net;\nmod udp;\n`,
+      'src/config.rs': `pub struct Settings;\n`,
+      // Same name as net::udp, so a lookup one directory too high lands here.
+      'src/udp.rs': `pub fn unrelated() { }\n`,
+      'src/net.rs': `mod tcp;\nmod udp;\nuse self::tcp::connect;\n`,
+      'src/net/tcp.rs': `use super::udp::send;\nuse super::super::config::Settings;\npub fn connect() { }\n`,
+      'src/net/udp.rs': `pub fn send() { }\n`,
+    });
+
+    expect(importMap['src/net.rs']).toEqual(['src/net/tcp.rs', 'src/net/udp.rs']);
+    expect(importMap['src/net/tcp.rs']).toEqual(['src/config.rs', 'src/net/udp.rs']);
+  });
+
+  it('resolves modules named in the use path itself', async () => {
+    const importMap = await rustImportMap({
+      'src/main.rs': `mod config;\nmod db;\nmod web;\n`,
+      'src/config.rs': `pub struct Settings;\n`,
+      'src/db/mod.rs': `pub mod pool;\n`,
+      'src/db/pool.rs': `pub struct Pool;\n`,
+      'src/web.rs': `use crate::config;\nuse crate::db::{self, pool};\n`,
+      'src/db/query.rs': `use super::{pool::Pool, Missing};\nuse crate::{config::Settings};\n`,
+    });
+
+    expect(importMap['src/web.rs']).toEqual(['src/config.rs', 'src/db/mod.rs', 'src/db/pool.rs']);
+    expect(importMap['src/db/query.rs']).toEqual(['src/config.rs', 'src/db/pool.rs']);
+  });
+
+  it('finds a crate root outside src/ and submodules next to other crate roots', async () => {
+    const importMap = await rustImportMap({
+      // `super` in an inline module of a crate root is lib.rs itself, not a file above it.
+      'src/lib.rs': `pub mod util;\nfn build() { }\nmod tests { use super::build; }\n`,
+      'build.rs': `fn main() { }\n`,
+      'src/util.rs': `pub fn lib_util() { }\n`,
+      // An ordinary module can be called main.rs; `crate` still means src/.
+      'src/commands/mod.rs': `mod list;\nmod main;\n`,
+      'src/commands/main.rs': `pub struct Main;\n`,
+      'src/commands/list.rs': `use crate::util::lib_util;\n`,
+      'crates/core/main.rs': `mod flags;\nmod search;\n`,
+      'crates/core/flags.rs': `use crate::search::run;\n`,
+      'crates/core/search.rs': `pub fn run() { }\n`,
+      'tests/it/main.rs': `mod login;\nmod util;\n`,
+      'tests/it/login.rs': `use crate::util::client;\n`,
+      'tests/it/util.rs': `pub fn client() { }\n`,
+      'tests/api.rs': `mod common;\n`,
+      'tests/common/mod.rs': `pub fn setup() { }\n`,
+    });
+
+    expect(importMap['src/lib.rs']).toEqual(['src/util.rs']);
+    expect(importMap['src/commands/list.rs']).toEqual(['src/util.rs']);
+    expect(importMap['crates/core/flags.rs']).toEqual(['crates/core/search.rs']);
+    expect(importMap['tests/it/login.rs']).toEqual(['tests/it/util.rs']);
+    expect(importMap['tests/api.rs']).toEqual(['tests/common/mod.rs']);
+  });
 });
 
 export const cppTests = () => describe('extract-import-map.mjs — C/C++ resolver', () => {

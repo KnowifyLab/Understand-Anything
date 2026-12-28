@@ -2494,18 +2494,21 @@ export function resolvePhpImport(rawImport, file, ctx, isInclude = false) {
 //
 // Resolution heuristics:
 //   - `crate::a::b::*` -> probe `<crate-root>/a/b.rs`, then
-//     `<crate-root>/a/b/mod.rs`. The crate root is `<package-dir>/src/`
-//     (Cargo convention).
-//   - `super::a::b::*` -> walk up one directory from the importer, then
-//     descend; same .rs / mod.rs probes.
-//   - `self::a::*` -> like `super::a::*` but without the walk-up.
+//     `<crate-root>/a/b/mod.rs`. The crate root is the directory holding
+//     `lib.rs` or `main.rs`, usually `<package-dir>/src/`.
+//   - `self::a::*` -> descend from the importer's own module directory.
+//     `src/net.rs` owns `src/net/`; `mod.rs`, `lib.rs` and `main.rs` own the
+//     directory they sit in.
+//   - `super::a::*` -> like `self::a::*`, one module up per `super`.
+//   - Imported names can be modules too (`use crate::db;`,
+//     `use super::{auth, db::Pool};`), so each one is probed with its path.
 //
 // Rust uses won't always land on a file (an import like `crate::Foo` could
 // refer to a struct re-exported through `mod.rs`); we accept that limitation.
 //
 // We also extract `mod x;` declarations via regex — these declare submodules
-// to load and translate directly to `<importer-dir>/x.rs` or
-// `<importer-dir>/x/mod.rs`.
+// to load and translate directly to `<module-dir>/x.rs` or
+// `<module-dir>/x/mod.rs`.
 // ---------------------------------------------------------------------------
 
 /**
@@ -2521,52 +2524,52 @@ function probeRustModule(base, fileSet) {
 
 /**
  * Find the "crate root" directory for a Rust importer. By Cargo convention,
- * this is the directory containing `src/lib.rs` or `src/main.rs`. For nested
- * workspaces, walk up from the importer until a `src/` ancestor is found.
+ * this is the directory containing `src/lib.rs` or `src/main.rs`, but a target
+ * can also keep its `main.rs` elsewhere (`src/bin/tool/main.rs`,
+ * `tests/it/main.rs`, or a custom `path` in Cargo.toml).
  * Returns the path relative to project root, or null if not found.
  *
- * The loop walks every ancestor directory (including the root) and probes
- * `<ancestor>/src/lib.rs` and `<ancestor>/src/main.rs`. We don't need a
- * separate "candidate ends with src" branch — when the importer is itself
- * inside `src/`, the next iteration up reaches the package dir and the
- * `<package>/src/lib.rs` probe catches it.
+ * The loop walks every ancestor directory (including the root) and probes the
+ * ancestor itself, then its `src/`. The nearest match wins. A `mod.rs` in the
+ * ancestor makes it a module directory, where `main.rs` is just another module.
  */
 function findRustCrateSrc(importerDir, fileSet) {
+  const hasRootIn = dir => fileSet.has(`${dir}lib.rs`) || fileSet.has(`${dir}main.rs`);
   const parts = importerDir.split('/').filter(Boolean);
   for (let i = parts.length; i >= 0; i--) {
     const ancestor = parts.slice(0, i).join('/');
-    const childSrc = ancestor ? `${ancestor}/src` : 'src';
-    if (fileSet.has(`${childSrc}/lib.rs`) || fileSet.has(`${childSrc}/main.rs`)) {
-      return childSrc;
-    }
+    const prefix = ancestor ? `${ancestor}/` : '';
+    if (!fileSet.has(`${prefix}mod.rs`) && hasRootIn(prefix)) return ancestor;
+    if (hasRootIn(`${prefix}src/`)) return `${prefix}src`;
   }
   return null;
 }
 
-export function resolveRustImport(rawImport, file, ctx) {
+/**
+ * Directory holding the submodules a Rust file declares.
+ */
+function rustModuleDir(path) {
+  return /(^|\/)(mod|lib|main)\.rs$/.test(path) ? dirOf(path) : path.replace(/\.rs$/, '');
+}
+
+export function resolveRustImport(rawImport, specifiers, file, ctx) {
   if (!rawImport || typeof rawImport !== 'string') return [];
   const src = rawImport.trim();
   if (!src) return [];
 
-  const importerDir = dirOf(toPosix(file.path));
+  const importerPath = toPosix(file.path);
+  const importerDir = dirOf(importerPath);
   const segments = src.split('::').filter(Boolean);
-  if (segments.length === 0) return [];
   const head = segments[0];
 
-  // External crates: anything not rooted at crate/super/self.
-  if (head !== 'crate' && head !== 'super' && head !== 'self') return [];
-
-  // Walk segments after the head to a base file path. We probe each
-  // successive prefix from longest to shortest so that `crate::a::b::Item`
-  // matches `a/b.rs` (with `Item` being a re-export inside) rather than
-  // failing because `a/b/Item.rs` doesn't exist.
-  let baseDir;
+  // Directories the remaining segments are looked up in, in order.
+  let baseDirs;
+  let depth = 1;
   if (head === 'crate') {
     const crateSrc = findRustCrateSrc(importerDir, ctx.fileSet);
-    if (!crateSrc) {
+    if (crateSrc === null) {
       // Warn once per importer file (a single .rs file can have many
       // `use crate::...` statements; suppress duplicate warnings).
-      const importerPath = toPosix(file.path);
       if (!ctx._warnedNoRustCrateRoot.has(importerPath)) {
         ctx._warnedNoRustCrateRoot.add(importerPath);
         process.stderr.write(
@@ -2577,29 +2580,51 @@ export function resolveRustImport(rawImport, file, ctx) {
       }
       return [];
     }
-    baseDir = crateSrc;
+    baseDirs = [crateSrc];
   } else if (head === 'super') {
-    // Walk up one directory from the importer
-    const parts = importerDir.split('/').filter(Boolean);
-    if (parts.length === 0) return [];
-    baseDir = parts.slice(0, -1).join('/');
+    // A crate root has no parent: this `super` sits in an inline module.
+    if (/(^|\/)(lib|main)\.rs$/.test(importerPath)) return [];
+    let dir = rustModuleDir(importerPath);
+    for (depth = 0; segments[depth] === 'super'; depth++) {
+      if (!dir) return [];
+      dir = dirOf(dir);
+    }
+    baseDirs = [dir];
+  } else if (head === 'self') {
+    // Targets such as `tests/api.rs` or `src/bin/tool.rs` are crate roots
+    // themselves, so their submodules sit next to them.
+    baseDirs = [rustModuleDir(importerPath), importerDir];
   } else {
-    // self::
-    baseDir = importerDir;
+    // External crates: anything not rooted at crate/super/self.
+    return [];
   }
 
-  const rest = segments.slice(1);
-  // Try each prefix length from longest -> shortest. The empty rest case
-  // (e.g. bare `use crate;`) is unresolvable.
-  for (let i = rest.length; i > 0; i--) {
-    const prefix = rest.slice(0, i);
-    const base = baseDir
-      ? `${baseDir}/${prefix.join('/')}`
-      : prefix.join('/');
-    const match = probeRustModule(base, ctx.fileSet);
-    if (match) return [match];
+  // `*` and `self` name the module in the path itself, not something below it.
+  const names = specifiers?.length ? specifiers : ['*'];
+  const matches = new Set();
+  for (const name of names) {
+    const rest = segments.slice(depth);
+    if (name !== '*' && name !== 'self') rest.push(...name.split('::'));
+    const match = probeRustPath(baseDirs, rest, ctx.fileSet);
+    if (match) matches.add(match);
   }
-  return [];
+  return [...matches];
+}
+
+/**
+ * Probe each successive prefix from longest to shortest so that
+ * `crate::a::b::Item` matches `a/b.rs` (with `Item` defined inside) rather
+ * than failing because `a/b/Item.rs` doesn't exist.
+ */
+function probeRustPath(baseDirs, segments, fileSet) {
+  for (const baseDir of baseDirs) {
+    for (let i = segments.length; i > 0; i--) {
+      const path = segments.slice(0, i).join('/');
+      const match = probeRustModule(baseDir ? `${baseDir}/${path}` : path, fileSet);
+      if (match) return match;
+    }
+  }
+  return null;
 }
 
 /**
@@ -2619,7 +2644,7 @@ function extractRustModSources(content) {
   RUST_MOD_RE.lastIndex = 0;
   while ((m = RUST_MOD_RE.exec(stripped)) !== null) {
     // Synthesize as a `self::<name>` source so the regular Rust resolver
-    // handles it (probes the importer's directory).
+    // handles it (probes the importer's module directory).
     sources.push(`self::${m[1]}`);
   }
   return sources;
@@ -2716,7 +2741,7 @@ function resolveImport(imp, file, ctx) {
     return resolvePhpImport(src, file, ctx, imp.isInclude === true);
   }
   if (lang === 'rust') {
-    return resolveRustImport(src, file, ctx);
+    return resolveRustImport(src, imp.specifiers, file, ctx);
   }
   if (lang === 'c' || lang === 'cpp') {
     return resolveCppImport(src, file, ctx);
