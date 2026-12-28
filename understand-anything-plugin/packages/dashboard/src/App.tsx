@@ -17,6 +17,7 @@ import FileExplorer from "./components/FileExplorer";
 import WarningBanner from "./components/WarningBanner";
 import AnalysisBanner from "./components/AnalysisBanner";
 import StalenessBanner from "./components/StalenessBanner";
+import BannerFrame from "./components/BannerFrame";
 import TokenGate from "./components/TokenGate";
 import CloudBar from "./components/CloudBar";
 import { CLOUD, CLOUD_TOKEN, cloudDataUrl } from "./cloud";
@@ -701,9 +702,21 @@ function DashboardContent({
 
       {/* Error banner */}
       {loadError && (
-        <div className="px-5 py-3 bg-red-900/30 border-b border-red-700 text-red-200 text-sm">
-          {loadError}
-        </div>
+        <BannerFrame
+          severity="error"
+          title="Knowledge graph could not be loaded"
+          copyText={[
+            "Knowledge graph could not be loaded",
+            "",
+            "Error:",
+            loadError,
+            "",
+            "Please inspect `knowledge-graph.json` or check that the dashboard server can reach it.",
+          ].join("\n")}
+          footerText="Copy these issues and ask your agent to inspect knowledge-graph.json"
+        >
+          <p>{loadError}</p>
+        </BannerFrame>
       )}
 
       {/* Main content: Graph + Sidebar */}

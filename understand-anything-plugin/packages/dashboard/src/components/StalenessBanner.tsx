@@ -1,4 +1,4 @@
-import { useState } from "react";
+import BannerFrame from "./BannerFrame";
 import type {
   DashboardFreshnessReport,
   GraphFreshnessResult,
@@ -161,68 +161,31 @@ export function buildFreshnessBanner(
   };
 }
 
+export function buildFreshnessCopyText(content: FreshnessBannerContent): string {
+  const lines = [content.title, "", content.summary, content.action, ""];
+  if (content.changedFiles.length > 0) {
+    lines.push("Affected files:", ...content.changedFiles.map((file) => `- \`${file}\``));
+  } else {
+    lines.push("Affected files: None");
+  }
+  return lines.join("\n");
+}
+
 export default function StalenessBanner({ freshness }: StalenessBannerProps) {
-  const [expanded, setExpanded] = useState(false);
   const content = buildFreshnessBanner(freshness);
 
   if (!content) return null;
 
-  const hasFiles = content.changedFiles.length > 0;
-  const visibleFiles = content.changedFiles.slice(0, 8);
-  const hiddenFileCount = content.changedFiles.length - visibleFiles.length;
-
   return (
-    <div className="bg-amber-950/30 border-b border-amber-700 text-amber-100 text-sm">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((prev) => !prev)}
-        className="w-full flex items-start gap-3 px-5 py-3 text-left hover:bg-amber-900/10 transition-colors"
-      >
-        <svg
-          className="w-4 h-4 shrink-0 mt-0.5 text-amber-400"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={2}
-            d="M12 9v2m0 4h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"
-          />
-        </svg>
-        <span className="flex-1 min-w-0">
-          <span className="block font-semibold">{content.title}</span>
-          <span className="block text-amber-100/80">{content.summary}</span>
-          <span className="block text-amber-100/70">{content.action}</span>
-        </span>
-        {hasFiles && (
-          <span className="text-xs text-amber-300/70 shrink-0">
-            {expanded ? "hide files" : "show files"}
-          </span>
-        )}
-      </button>
-
-      {expanded && hasFiles && (
-        <div className="px-5 pb-3">
-          <div className="border-t border-amber-700/40 pt-2 flex flex-wrap gap-1.5">
-            {visibleFiles.map((file) => (
-              <code
-                key={file}
-                className="px-1.5 py-0.5 rounded bg-amber-900/30 text-[11px] text-amber-100"
-              >
-                {file}
-              </code>
-            ))}
-            {hiddenFileCount > 0 && (
-              <span className="text-xs text-amber-200/60">
-                +{hiddenFileCount} more
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
+    <BannerFrame
+      severity="warning"
+      title={content.title}
+      files={content.changedFiles}
+      copyText={buildFreshnessCopyText(content)}
+      footerText="Copy these issues and ask your agent to refresh the graph"
+    >
+      <p>{content.summary}</p>
+      <p className="mt-1 opacity-80">{content.action}</p>
+    </BannerFrame>
   );
 }
