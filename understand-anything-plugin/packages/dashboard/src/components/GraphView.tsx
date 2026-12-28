@@ -50,7 +50,7 @@ import {
   aggregateContainerEdges,
   aggregateLayerEdges,
   computePortals,
-  findCrossLayerFileNodes,
+  findCrossLayerEdges,
 } from "../utils/edgeAggregation";
 import { deriveContainers, getContainerBasis } from "../utils/containers";
 import type { DerivedContainer } from "../utils/containers";
@@ -485,6 +485,7 @@ function useLayerDetailTopology(): LayerDetailTopology & {
   const focusNodeId = useDashboardStore((s) => s.focusNodeId);
   const nodeTypeFilters = useDashboardStore((s) => s.nodeTypeFilters);
   const drillIntoLayer = useDashboardStore((s) => s.drillIntoLayer);
+  const navigateToNodeInLayer = useDashboardStore((s) => s.navigateToNodeInLayer);
   const detailLevel = useDashboardStore((s) => s.detailLevel);
   const showFunctionsInClassView = useDashboardStore((s) => s.showFunctionsInClassView);
 
@@ -692,9 +693,15 @@ function useLayerDetailTopology(): LayerDetailTopology & {
       };
     });
 
-    // Portal nodes for connected external layers (unchanged)
+    // Portal nodes for connected external layers with exact cross-layer edge details
     const portals = computePortals(graph, activeLayerId);
     const layerIndexMap = new Map(graph.layers.map((l, i) => [l.id, i]));
+    const portalCrossEdgesMap = new Map(
+      portals.map((portal) => [
+        portal.layerId,
+        findCrossLayerEdges(graph, activeLayerId, portal.layerId, nodesById),
+      ]),
+    );
 
     const portalNodes: PortalFlowNode[] = portals.map((portal) => ({
       id: `portal:${portal.layerId}`,
@@ -706,27 +713,41 @@ function useLayerDetailTopology(): LayerDetailTopology & {
         connectionCount: portal.connectionCount,
         layerColorIndex: layerIndexMap.get(portal.layerId) ?? 0,
         onNavigate: drillIntoLayer,
+        crossEdges: portalCrossEdgesMap.get(portal.layerId) ?? [],
+        onSelectNode: navigateToNodeInLayer,
       },
     }));
 
     const portalEdges: Edge[] = [];
     let portalEdgeIdx = aggEdges.length;
     for (const portal of portals) {
-      const crossFiles = findCrossLayerFileNodes(graph, activeLayerId, portal.layerId);
+      const crossEdges = portalCrossEdgesMap.get(portal.layerId) ?? [];
+      const edgesByAtom = new Map<string, typeof crossEdges>();
+      for (const detail of crossEdges) {
+        if (!filteredNodeIds.has(detail.localNodeId)) continue;
+        const atomId = nodeToContainer.get(detail.localNodeId) ?? detail.localNodeId;
+        const list = edgesByAtom.get(atomId);
+        if (list) list.push(detail);
+        else edgesByAtom.set(atomId, [detail]);
+      }
       // Dedupe by atom — multiple files in the same container hitting the
-      // same portal collapse to one Stage 1 edge. Task 12 will re-route to
-      // the actual file ids when the source container expands.
-      const seenAtoms = new Set<string>();
-      for (const fileId of crossFiles) {
-        if (!filteredNodeIds.has(fileId)) continue;
-        const atomId = nodeToContainer.get(fileId) ?? fileId;
-        if (seenAtoms.has(atomId)) continue;
-        seenAtoms.add(atomId);
+      // same portal collapse to one Stage 1 edge, labeled with the exact
+      // edge type (when 1) or count (when > 1).
+      for (const [atomId, atomEdges] of edgesByAtom) {
+        const edgeLabel =
+          atomEdges.length === 1
+            ? atomEdges[0].type
+            : `${atomEdges.length} edges`;
         portalEdges.push({
           id: `e-${portalEdgeIdx++}`,
           source: atomId,
           target: `portal:${portal.layerId}`,
-          style: { stroke: "rgba(212,165,116,0.2)", strokeWidth: 1, strokeDasharray: "4 4" },
+          label: edgeLabel,
+          labelStyle: { fill: "#a39787", fontSize: 10 },
+          labelBgStyle: { fill: "rgba(24, 24, 28, 0.85)" },
+          labelBgPadding: [4, 2] as [number, number],
+          labelBgBorderRadius: 3,
+          style: { stroke: "rgba(212,165,116,0.35)", strokeWidth: 1.25, strokeDasharray: "4 4" },
           animated: false,
         });
       }
@@ -756,6 +777,7 @@ function useLayerDetailTopology(): LayerDetailTopology & {
     focusNodeId,
     nodeTypeFilters,
     drillIntoLayer,
+    navigateToNodeInLayer,
     detailLevel,
     showFunctionsInClassView,
     handleNodeSelect,
