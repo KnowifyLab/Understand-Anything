@@ -106,7 +106,7 @@ export {
   classifyUpdate,
   type UpdateDecision,
 } from "./change-classifier.js";
-// Non-code parsers
+// Standalone parsers
 export {
   MarkdownParser,
   YAMLConfigParser,
@@ -120,6 +120,7 @@ export {
   TerraformParser,
   MakefileParser,
   ShellParser,
+  WolframParser,
   initializeBlockGrammars,
   registerAllParsers,
 } from "./plugins/parsers/index.js";

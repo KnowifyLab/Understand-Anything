@@ -1,3 +1,4 @@
-import { typescriptTests } from './import-map-scenarios.mjs';
+import { typescriptTests, wolframTests } from './import-map-scenarios.mjs';
 
 typescriptTests();
+wolframTests();

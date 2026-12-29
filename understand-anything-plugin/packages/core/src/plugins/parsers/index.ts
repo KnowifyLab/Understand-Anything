@@ -10,6 +10,7 @@ export { ProtobufParser } from "./protobuf-parser.js";
 export { TerraformParser } from "./terraform-parser.js";
 export { MakefileParser } from "./makefile-parser.js";
 export { ShellParser } from "./shell-parser.js";
+export { WolframParser } from "./wolfram-parser.js";
 export { initializeBlockGrammars } from "./block-grammars.js";
 
 import type { PluginRegistry } from "../registry.js";
@@ -25,10 +26,12 @@ import { ProtobufParser } from "./protobuf-parser.js";
 import { TerraformParser } from "./terraform-parser.js";
 import { MakefileParser } from "./makefile-parser.js";
 import { ShellParser } from "./shell-parser.js";
+import { WolframParser } from "./wolfram-parser.js";
 import { initializeBlockGrammars } from "./block-grammars.js";
 
 /**
- * 初始化语法库并注册全部非代码解析器；调用者必须等待完成。
+ * Initialize block grammars and register all built-in standalone parsers
+ * with a PluginRegistry. Callers must await completion.
  */
 export async function registerAllParsers(registry: PluginRegistry): Promise<void> {
   await initializeBlockGrammars();
@@ -44,4 +47,5 @@ export async function registerAllParsers(registry: PluginRegistry): Promise<void
   registry.register(new TerraformParser());
   registry.register(new MakefileParser());
   registry.register(new ShellParser());
+  registry.register(new WolframParser());
 }

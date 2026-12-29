@@ -48,10 +48,10 @@ describe("LanguageRegistry", () => {
   });
 
   describe("createDefault", () => {
-    it("registers all 43 built-in language configs", () => {
+    it("registers all 44 built-in language configs", () => {
       const registry = LanguageRegistry.createDefault();
       const all = registry.getAllLanguages();
-      expect(all.length).toBe(43);
+      expect(all.length).toBe(44);
     });
 
     it("maps all expected extensions", () => {
@@ -73,6 +73,11 @@ describe("LanguageRegistry", () => {
       expect(registry.getByExtension(".h")?.id).toBe("c");
       expect(registry.getByExtension(".lua")?.id).toBe("lua");
       expect(registry.getByExtension(".js")?.id).toBe("javascript");
+    });
+
+    it.each(["Kernel/Example.wl", "Kernel/init.m", "scripts/run.WLS"])("detects Wolfram source %s", (path) => {
+      const registry = LanguageRegistry.createDefault();
+      expect(registry.getForFile(path)?.id).toBe("wolfram");
     });
 
     it("registers Swift with tree-sitter grammar metadata", () => {
