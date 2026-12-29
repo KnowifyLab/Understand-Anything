@@ -260,6 +260,16 @@ describe("DockerfileParser", () => {
     expect(result.services![1]).toMatchObject({ name: "runner", image: "node:22-slim" });
   });
 
+  it("derives distinct stage names from images on the same registry port", () => {
+    const api = "localhost:5000/app/api:v1";
+    const worker = `localhost:5000/app/worker@sha256:${"a".repeat(64)}`;
+    const result = parser.analyzeFile("Dockerfile", `FROM ${api}\nFROM ${worker}`);
+    expect(result.services).toMatchObject([
+      { name: "api", image: api },
+      { name: "worker", image: worker },
+    ]);
+  });
+
   it("extracts EXPOSE ports", () => {
     const content = "FROM node:22\nEXPOSE 3000 8080\nCMD [\"node\", \"server.js\"]";
     const result = parser.analyzeFile("Dockerfile", content);

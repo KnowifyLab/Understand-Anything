@@ -43,7 +43,7 @@ export class DockerfileParser implements AnalyzerPlugin {
       if (!fromMatch) continue;
 
       const image = fromMatch[1];
-      const name = fromMatch[2] ?? image.split(":")[0].split("/").pop() ?? image;
+      const name = fromMatch[2] ?? image.slice(image.lastIndexOf("/") + 1).split(/[:@]/, 1)[0];
 
       // Collect EXPOSE ports that appear within this stage's range
       const ports: number[] = [];
