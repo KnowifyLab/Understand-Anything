@@ -1068,6 +1068,121 @@ import('./' + name);`,
     expect(result.output.importMap['src/app.ts']).toContain('lib/thing.ts');
   });
 
+  // ── Specifiers looked up under `baseUrl` itself, without a `paths` alias ──
+  // `import Button from 'components/Button'` with `"baseUrl": "src"`.
+
+  const baseUrlImports = async sources => {
+    projectRoot = setupTree(sources);
+    const result = await runExtraction(projectRoot, {
+      projectRoot,
+      files: Object.keys(sources).map(path => /\.c?[jt]s$/.test(path)
+        ? { path, language: path.endsWith('.ts') ? 'typescript' : 'javascript', fileCategory: 'code' }
+        : { path, language: 'json', fileCategory: 'config' }),
+    });
+    return result.output.importMap;
+  };
+
+  it.each([['tsconfig.json', 'ts'], ['jsconfig.json', 'js']])('resolves imports under the baseUrl of %s', async (config, ext) => {
+    const importMap = await baseUrlImports({
+      [config]: JSON.stringify({ compilerOptions: { baseUrl: 'src' }, include: ['src'] }),
+      [`src/pages/home.${ext}`]: "import Button from 'components/Button'; import { format } from 'utils'; import React from 'react';",
+      [`src/components/Button.${ext}`]: 'export default 1;',
+      [`src/utils/index.${ext}`]: 'export const format = 1;',
+    });
+    expect(importMap[`src/pages/home.${ext}`]).toEqual([`src/components/Button.${ext}`, `src/utils/index.${ext}`]);
+  });
+
+  it('uses the nearest baseUrl, inherited or its own', async () => {
+    const importMap = await baseUrlImports({
+      'config/base.json': JSON.stringify({ compilerOptions: { baseUrl: '../src' } }),
+      'tsconfig.json': JSON.stringify({ extends: './config/base.json', include: ['src'] }),
+      'src/app.ts': "import { api } from 'lib/api';",
+      'src/lib/api.ts': 'export const api = 1;',
+      'admin/tsconfig.json': JSON.stringify({ compilerOptions: { baseUrl: '.' } }),
+      'admin/app.ts': "import { api } from 'lib/api';",
+      'admin/lib/api.ts': 'export const api = 2;',
+    });
+    expect(importMap['src/app.ts']).toEqual(['src/lib/api.ts']);
+    expect(importMap['admin/app.ts']).toEqual(['admin/lib/api.ts']);
+  });
+
+  it('looks under baseUrl after paths and before workspace packages', async () => {
+    const importMap = await baseUrlImports({
+      'package.json': JSON.stringify({ private: true, workspaces: ['packages/*'] }),
+      'packages/shared/package.json': JSON.stringify({ name: 'shared', main: 'index.ts' }),
+      'packages/shared/index.ts': 'export {};',
+      'tsconfig.json': JSON.stringify({ compilerOptions: { baseUrl: 'src', paths: { 'api/*': ['generated/*'] } } }),
+      'src/app.ts': "import 'api/users'; import 'api/orders'; import 'shared';",
+      'src/generated/users.ts': 'export {};',
+      'src/api/users.ts': 'export {};',
+      // A matched alias is final: its missing target does not fall back to baseUrl.
+      'src/api/orders.ts': 'export {};',
+      'src/shared.ts': 'export {};',
+    });
+    expect(importMap['src/app.ts']).toEqual(['src/generated/users.ts', 'src/shared.ts']);
+  });
+
+  it('keeps packages, builtins and dot imports away from baseUrl', async () => {
+    const importMap = await baseUrlImports({
+      'tsconfig.json': JSON.stringify({ compilerOptions: { baseUrl: 'src' } }),
+      'src/feature/app.ts': "import 'redis'; import 'express'; import 'path'; import '.'; import './local';",
+      'src/feature/local.ts': 'export {};',
+      // The `redis` package shares its name with a folder that has no index file.
+      'src/redis/client.ts': 'export {};',
+      'src/path.ts': 'export {};',
+      'src/index.ts': 'export {};',
+    });
+    expect(importMap['src/feature/app.ts']).toEqual(['src/feature/local.ts']);
+  });
+
+  it('does not look under baseUrl when only paths is set', async () => {
+    const importMap = await baseUrlImports({
+      'tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] } } }),
+      'src/app.ts': "import 'lib/x'; import '@/y';",
+      'src/y.ts': 'export {};',
+      'lib/x.ts': 'export {};',
+    });
+    expect(importMap['src/app.ts']).toEqual(['src/y.ts']);
+  });
+
+  it.each(['node16', 'nodenext'])('needs a file extension under baseUrl in %s ES modules', async module => {
+    // `stripe` is the npm package here, although `src/stripe.ts` exists.
+    const source = "import 'stripe'; import 'lib/x'; import 'user.service'; import 'lib/y.js';";
+    const importMap = await baseUrlImports({
+      'package.json': JSON.stringify({ type: 'module' }),
+      'tsconfig.json': JSON.stringify({ compilerOptions: { module, allowJs: true, baseUrl: 'src' } }),
+      'src/typescript.ts': source,
+      'src/javascript.js': source,
+      'src/dynamic.cts': "import('stripe'); import('lib/y.js');",
+      'src/common.cts': "import 'lib/x';",
+      'src/require.cjs': "require('lib/x');",
+      'src/stripe.ts': 'export {};',
+      'src/user.service.ts': 'export {};',
+      'src/lib/x.ts': 'export {};',
+      'src/lib/y.ts': 'export {};',
+    });
+    for (const path of ['src/typescript.ts', 'src/javascript.js', 'src/dynamic.cts']) {
+      expect(importMap[path], path).toEqual(['src/lib/y.ts']);
+    }
+    expect(importMap['src/common.cts']).toEqual(['src/lib/x.ts']);
+    expect(importMap['src/require.cjs']).toEqual(['src/lib/x.ts']);
+  });
+
+  it('keeps the entry of a workspace package that baseUrl reaches', async () => {
+    const importMap = await baseUrlImports({
+      'package.json': JSON.stringify({ private: true, workspaces: ['packages/*'] }),
+      'tsconfig.json': JSON.stringify({ compilerOptions: { baseUrl: 'packages' } }),
+      'packages/shared/package.json': JSON.stringify({ name: 'shared', main: 'src/index.ts' }),
+      'packages/shared/index.ts': 'export {};',
+      'packages/shared/src/index.ts': 'export {};',
+      'packages/ui/package.json': JSON.stringify({ name: '@acme/ui', main: 'src/index.ts' }),
+      'packages/ui/index.ts': 'export {};',
+      'packages/ui/src/index.ts': 'export {};',
+      'app/main.ts': "import 'shared'; import 'ui';",
+    });
+    expect(importMap['app/main.ts']).toEqual(['packages/shared/src/index.ts', 'packages/ui/src/index.ts']);
+  });
+
   it('resolves re-export sources of barrel files', async () => {
     projectRoot = setupTree({
       'src/index.ts':

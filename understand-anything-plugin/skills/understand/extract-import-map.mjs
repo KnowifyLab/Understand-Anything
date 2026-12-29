@@ -823,6 +823,7 @@ function findNearestConfigDir(startDir, configMap) {
  *    `files[]`. Bare specifiers matching a workspace package name resolve to
  *    that package's source entry / `exports` subpath instead of being
  *    treated as external (#589).
+ *  - workspaceNameByDir: Map<dir, packageName> of the same packages.
  *  - goFilesByDir: Map<dir, string[]> of .go files per directory (built
  *    once so Go's package-level import dispatch doesn't re-scan the file
  *    set per import).
@@ -862,6 +863,7 @@ async function buildResolutionContext(projectRoot, files) {
   const goModules = goResult.modules;
   const phpAutoloads = phpResult.autoloads;
   const workspacePackages = workspaceResult.packages;
+  const workspaceNameByDir = new Map([...workspacePackages].map(([name, { dir }]) => [dir, name]));
   const typeScriptModuleFormats = new Map();
   let packageJsonCache;
   for (const file of files) {
@@ -922,6 +924,7 @@ async function buildResolutionContext(projectRoot, files) {
     ],
     phpAutoloads,
     workspacePackages,
+    workspaceNameByDir,
     // Dedupe Sets for one-time-per-file warnings. Keyed by importer file
     // path. Mutated by resolvers.
     _warnedNoRustCrateRoot: new Set(),
@@ -935,6 +938,7 @@ async function buildResolutionContext(projectRoot, files) {
 // Handles:
 //   - Relative imports: `import x from './foo'` -> `<dir>/foo` + ext probes
 //   - tsconfig path aliases: `import x from '@/foo'` -> `<baseUrl>/<target>/foo`
+//   - tsconfig `baseUrl`: `import x from 'foo/bar'` -> `<baseUrl>/foo/bar` + ext probes
 //
 // `imp.source` from tree-sitter is the literal string content of the import
 // path (no quotes). We don't need to redo the regex work — we just classify
@@ -1297,17 +1301,31 @@ export function resolveTsJsImport(rawImport, file, ctx, isRequire = false, isDyn
     return probeWithExtensions(base, ctx.fileSet);
   }
 
+  const commonJsTs = (!isDynamic && /[.]cts$/i.test(file.path))
+    || (/[.][cm]?tsx?$/i.test(file.path) && tsConfig?.moduleKind === 'commonjs')
+    || (!isDynamic && /^node(?:16|18|20|next)$/.test(tsConfig?.moduleKind ?? '')
+      && ctx.typeScriptModuleFormats.get(file.path) === loadTypeScript().ModuleKind.CommonJS);
+
   // tsconfig path aliases. Walk up from the importer to find the nearest
   // tsconfig.json; its effective `paths` (own or inherited via `extends`)
   // resolve against `pathsBase`, the directory TypeScript anchors them to.
   // Without the walk-up, a root tsconfig would either swallow aliases that
   // belong to a sub-package or fail to apply sub-package-defined aliases.
   if (tsConfig) {
-    const { paths, pathsBase } = tsConfig;
-    if (paths && paths.size > 0) {
+    const { paths, pathsBase, baseUrl, moduleResolution } = tsConfig;
+    if (paths && (paths.size > 0 || baseUrl)) {
       const aliases = [...paths].filter(([alias]) => matchTsAlias(alias, src) !== null)
         .sort(([first], [second]) => Number(second === src) - Number(first === src)
           || second.indexOf('*') - first.indexOf('*'));
+      // No alias matches: TypeScript then looks the specifier up under an
+      // explicit `baseUrl` (`components/Button`), before any package. Dot
+      // imports are relative, and builtins stay external as for workspaces.
+      // An ES module under node16/nodenext must spell out the file extension.
+      const { Node16, NodeNext } = loadTypeScript().ModuleResolutionKind;
+      const needsExtension = !isRequire && !commonJsTs && [Node16, NodeNext].includes(moduleResolution);
+      const useBaseUrl = aliases.length === 0 && baseUrl && !/^\.\.?$/.test(src)
+        && !isNodeBuiltinSpecifier(src) && (!needsExtension || /\.(?:[cm]?[jt]sx?|json)$/.test(src));
+      if (useBaseUrl) aliases.push(['*', ['*']]);
       for (const [alias, targets] of aliases.slice(0, 1)) {
         const aliasMatch = matchTsAlias(alias, src);
         if (aliasMatch === null) continue;
@@ -1323,6 +1341,10 @@ export function resolveTsJsImport(rawImport, file, ctx, isRequire = false, isDyn
           // Defensive: tsconfig targets shouldn't escape the project root.
           if (!candidate || candidate.startsWith('..') || isAbsolute(candidate)) continue;
           const probed = probeWithExtensions(candidate, ctx.fileSet);
+          // A workspace package folder under `baseUrl` keeps its own entry.
+          const member = useBaseUrl && probed?.startsWith(`${candidate}/`)
+            && ctx.workspaceNameByDir.get(candidate);
+          if (member) return resolveWorkspaceImport(member, ctx, isRequire || commonJsTs, tsConfig);
           if (probed) return probed;
         }
       }
@@ -1332,10 +1354,6 @@ export function resolveTsJsImport(rawImport, file, ctx, isRequire = false, isDyn
   // Workspace monorepo packages: a bare specifier is not external when the
   // root manifest declares it as a workspace member. Consult the workspace
   // index before giving up; non-workspace bare specifiers still return null.
-  const commonJsTs = (!isDynamic && /[.]cts$/i.test(file.path))
-    || (/[.][cm]?tsx?$/i.test(file.path) && tsConfig?.moduleKind === 'commonjs')
-    || (!isDynamic && /^node(?:16|18|20|next)$/.test(tsConfig?.moduleKind ?? '')
-      && ctx.typeScriptModuleFormats.get(file.path) === loadTypeScript().ModuleKind.CommonJS);
   const workspaceResolved = resolveWorkspaceImport(src, ctx, isRequire || commonJsTs, tsConfig);
   if (workspaceResolved) return workspaceResolved;
 
