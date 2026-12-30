@@ -39,16 +39,16 @@ export function changedFiles(root: string, { staged, base }: { staged?: boolean;
   }
 
   const diff = ["diff", "--name-only", "--no-renames", "-z", "--relative"];
-  const files = gitPaths(
+  const files = new Set(gitPaths(
     root,
     base
       ? [...diff, "--end-of-options", `${base}...HEAD`]
-      : staged
-        ? [...diff, "--cached"]
-        : [...diff, "HEAD"],
-  );
+      : [...diff, "--cached"],
+  ));
   if (!base && !staged) {
-    files.push(...gitPaths(root, ["ls-files", "--others", "--exclude-standard", "-z"]));
+    // A single diff against HEAD misses staged changes undone in the working tree.
+    for (const file of gitPaths(root, diff)) files.add(file);
+    for (const file of gitPaths(root, ["ls-files", "--others", "--exclude-standard", "-z"])) files.add(file);
   }
-  return [...new Set(files)];
+  return [...files];
 }
