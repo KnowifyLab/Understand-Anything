@@ -660,6 +660,72 @@ CREATE TABLE real (id INT);`;
     });
   });
 
+  it("keeps columns whose names start with a constraint keyword", () => {
+    const content = `CREATE TABLE files (
+  primary_owner INT,
+  foreign_ref TEXT,
+  unique_code TEXT,
+  checksum TEXT NOT NULL,
+  constraint_type TEXT,
+  indexed_at TIMESTAMP,
+  keywords TEXT
+);`;
+    expect(parser.analyzeFile("x.sql", content).definitions![0].fields).toEqual([
+      "primary_owner", "foreign_ref", "unique_code", "checksum", "constraint_type", "indexed_at", "keywords",
+    ]);
+  });
+
+  it.each([
+    ["key TEXT PRIMARY KEY"],
+    ["key TEXT"],
+    ["key TEXT UNIQUE NOT NULL"],
+    ["key VARCHAR(255) NOT NULL"],
+    ["key character varying(64)"],
+    ["key ENUM('a', 'b')"],
+    ["key /* lookup, unique */ TEXT"],
+  ])("reads `%s` as a column named key", (column) => {
+    const content = `CREATE TABLE settings (${column}, value TEXT, index INTEGER);`;
+    expect(parser.analyzeFile("x.sql", content).definitions![0].fields).toEqual(["key", "value", "index"]);
+  });
+
+  it.each([
+    ["PRIMARY KEY (a, b)"],
+    ["CONSTRAINT fk FOREIGN KEY (a) REFERENCES u (id)"],
+    ["UNIQUE KEY uq_a (a)"],
+    ["CHECK (a > 0)"],
+    ["KEY (a)"],
+    ["KEY idx_a (a)"],
+    ["KEY `idx_a` (`a`, `b`)"],
+    ["KEY idx_a USING BTREE (a)"],
+    ["INDEX USING HASH (a)"],
+    ["INDEX ix_a UNIQUE NONCLUSTERED (a)"],
+    ["INDEX cci CLUSTERED COLUMNSTORE"],
+    ["INDEX idx_a lower(a) TYPE minmax GRANULARITY 1"],
+    ["INDEX idx_a concat(a, b) TYPE minmax"],
+  ])("does not list `%s` as a column", (constraint) => {
+    const content = `CREATE TABLE t (a INT, b INT, ${constraint});`;
+    expect(parser.analyzeFile("x.sql", content).definitions![0].fields).toEqual(["a", "b"]);
+  });
+
+  it("ignores commas inside parentheses when listing columns", () => {
+    const content = `CREATE TABLE t (
+  price DECIMAL(10, 2) CHECK (coalesce(price, 0 ) >= 0),
+  a_id INT,
+  PRIMARY KEY (price, a_id DESC),
+  FOREIGN KEY (price, a_id) REFERENCES other (
+    x,
+    y
+  )
+);`;
+    expect(parser.analyzeFile("x.sql", content).definitions![0].fields).toEqual(["price", "a_id"]);
+  });
+
+  it("strips every quoting style from column names", () => {
+    const content = 'CREATE TABLE t ("first name" TEXT, `key` TEXT, [Id] INT, "a,b" INT);';
+    expect(parser.analyzeFile("x.sql", content).definitions![0].fields)
+      .toEqual(["first name", "key", "Id", "a,b"]);
+  });
+
   it("excludes statements inside a routine body", () => {
     const content = `CREATE PROCEDURE a()
 BEGIN
