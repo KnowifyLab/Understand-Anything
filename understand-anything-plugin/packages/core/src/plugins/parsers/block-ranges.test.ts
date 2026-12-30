@@ -93,6 +93,26 @@ output "path" { value = local_file.example.filename }`;
     expect(result.definitions?.map(item => [item.name, item.lineRange])).toEqual([["path", [9, 9]]]);
   });
 
+  it("keeps Terraform identifier labels in order alongside quoted labels", () => {
+    const source = `resource "aws_instance" web {
+  tags = { Name = "prod" }
+}
+data aws_ami /* image */ "ubuntu" {}
+module networking { source = "./modules/networking" }
+variable region { default = "us-east-1" }
+output selected_region { value = var.region }`;
+    const result = new TerraformParser().analyzeFile("main.tf", source);
+    expect(result.resources).toEqual([
+      { name: "aws_instance.web", kind: "aws_instance", lineRange: [1, 3] },
+      { name: "data.aws_ami.ubuntu", kind: "data.aws_ami", lineRange: [4, 4] },
+      { name: "module.networking", kind: "module", lineRange: [5, 5] },
+    ]);
+    expect(result.definitions?.map(item => [item.name, item.kind])).toEqual([
+      ["region", "variable"],
+      ["selected_region", "output"],
+    ]);
+  });
+
   it("keeps protobuf fields and nested definitions separate through options and block comments", () => {
     const source = `message Outer {
   /* } message Fake { string bad = 1; } */

@@ -12,9 +12,9 @@ export class TerraformParser implements AnalyzerPlugin {
     try {
       for (const node of tree.rootNode.namedChildren.flatMap(child => child.type === "body" ? child.namedChildren : [child])) {
         if (node.type !== "block" || node.hasError) continue;
-        const kind = node.namedChildren.find(child => child.type === "identifier")?.text;
-        const labels = node.namedChildren.filter(child => child.type === "string_lit")
-          .map(child => JSON.parse(child.text) as string);
+        const [kind, ...labels] = node.namedChildren
+          .filter(child => child.type === "identifier" || child.type === "string_lit")
+          .map(child => child.type === "identifier" ? child.text : JSON.parse(child.text) as string);
         const lineRange = blockLineRange(node);
         if ((kind === "resource" || kind === "data") && labels.length === 2) {
           const prefix = kind === "data" ? "data." : "";
