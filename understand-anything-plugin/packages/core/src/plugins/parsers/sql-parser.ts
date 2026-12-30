@@ -15,6 +15,17 @@ const NOT_A_BLOCK = /^(?:TRAN|TRANSACTION|DISTRIBUTED)$/i;
 const NOT_A_BLOCK_END = /^(?:IF|LOOP|WHILE|REPEAT|FOR)$/i;
 const NEXT_STATEMENT =
   /^\s*(?:(?:CREATE|ALTER|DROP|INSERT|UPDATE|DELETE|SELECT|WITH|MERGE|TRUNCATE|GRANT|REVOKE|COMMIT|ROLLBACK|START|SET|USE|CALL|EXEC|EXECUTE|COMMENT)\b|$)/i;
+// An entry of a CREATE TABLE list that is a constraint or index rather than a column. KEY and
+// INDEX are also legal column names, so they need an index's column list or type after them:
+// `KEY idx (a)` is an index, `key TEXT` and `key VARCHAR(255)` are columns.
+const TABLE_CONSTRAINT = new RegExp(
+  "^(?:(?:PRIMARY|FOREIGN|UNIQUE|CHECK|CONSTRAINT)\\b|(?:KEY|INDEX)\\b(?:" +
+    `(?: ?(?:${NAME_PART}))?(?: UNIQUE)? ?(?:\\b(?:USING|HASH|(?:NON)?CLUSTERED)\\b|\\( ?[^ \\d),])|` +
+    // ClickHouse: INDEX idx expression TYPE minmax GRANULARITY 1
+    ".* TYPE \\w+(?: ?\\(| GRANULARITY\\b|$)))",
+  "i",
+);
+const COLUMN_NAME = new RegExp(`^(?:${NAME_PART})(?= )`);
 
 interface ScannedSql {
   /** The source with comments, string literals and DELIMITER lines blanked; offsets are preserved. */
@@ -122,6 +133,23 @@ function scanSql(content: string): ScannedSql {
   const batched = goLines.length > 0;
   const terminators = [...customDelimiters, ...(batched ? goLines : semicolons)].sort((a, b) => a - b);
   return { code, terminators, batched };
+}
+
+/** Split a CREATE TABLE list at its own commas, not at those in `DECIMAL(10, 2)` or `KEY (a, b)`. */
+function splitTableEntries(body: string): string[] {
+  const entries: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (const { 0: token, index } of body.matchAll(/"[^"]*"|`[^`]*`|\[[^[\]]*\]|[(),]/g)) {
+    if (token === "(") depth++;
+    else if (token === ")") depth--;
+    else if (token === "," && depth === 0) {
+      entries.push(body.slice(start, index));
+      start = index + 1;
+    }
+  }
+  entries.push(body.slice(start));
+  return entries;
 }
 
 /**
@@ -283,16 +311,11 @@ export class SQLParser implements AnalyzerPlugin {
     if (closeParen === -1) return fields;
 
     const body = afterCreate.slice(openParen + 1, closeParen);
-    const lines = body.split(",");
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      // Skip constraints
-      if (/^(PRIMARY|FOREIGN|UNIQUE|CHECK|CONSTRAINT|INDEX|KEY)/i.test(trimmed)) continue;
-      const colMatch = trimmed.match(/^(?:`|")?(\w+)(?:`|")?\s+/);
-      if (colMatch) {
-        fields.push(colMatch[1]);
-      }
+    for (const entry of splitTableEntries(body)) {
+      const trimmed = entry.trim().replace(/\s+/g, " ");
+      if (TABLE_CONSTRAINT.test(trimmed)) continue;
+      const name = trimmed.match(COLUMN_NAME);
+      if (name) fields.push(normalizeName(name[0]));
     }
 
     return fields;
