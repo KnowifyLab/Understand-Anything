@@ -12,7 +12,9 @@ export class ShellParser implements AnalyzerPlugin {
       for (const node of tree.rootNode.descendantsOfType("function_definition")) {
         const name = node.childForFieldName("name");
         const body = node.childForFieldName("body");
-        if (!name || body?.type !== "compound_statement" || node.hasError) continue;
+        if (!name || !body || node.hasError) continue;
+        // The grammar groups [ ... ] and [[ ... ]], but only the latter can be a function body.
+        if (body.type === "test_command" && body.firstChild?.type !== "[[") continue;
         functions.push({ name: name.text, lineRange: blockLineRange(node), params: [] });
       }
     } finally {

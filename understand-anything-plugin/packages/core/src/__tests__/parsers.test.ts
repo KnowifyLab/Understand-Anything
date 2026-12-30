@@ -838,7 +838,23 @@ describe("ShellParser edge cases", () => {
     expect(result.functions[0].lineRange[1]).toBeGreaterThan(result.functions[0].lineRange[0]);
   });
 
-  it("rejects function-like patterns that lack an opening brace", () => {
+  it("extracts functions with subshell, conditional and test bodies", () => {
+    const content = `build() (
+  cd pkg && make
+)
+check() if true; then echo ok; fi
+ready() [[ -f ready ]]
+invalid() [ -f ready ]
+`;
+    const result = parser.analyzeFile("script.sh", content);
+    expect(result.functions.map((fn) => [fn.name, fn.lineRange])).toEqual([
+      ["build", [1, 3]],
+      ["check", [4, 4]],
+      ["ready", [5, 5]],
+    ]);
+  });
+
+  it("rejects function-like patterns without a valid body", () => {
     // Regression: pre-2.6.2 the regex matched `name() echo hi` (POSIX
     // one-liner) and `usage()` strings appearing in heredocs as if they
     // were function definitions.
