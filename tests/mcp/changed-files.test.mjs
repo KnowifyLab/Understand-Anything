@@ -58,6 +58,27 @@ describe('changedFiles — subprojects', () => {
     expect(changedFiles(service, {}).sort()).toEqual(['src/main.py', 'src/new.py']);
   });
 
+  it('keeps staged changes when the working tree matches HEAD', () => {
+    const { root, service } = makeRepo();
+    write(service, 'src/main.py', 'staged\n');
+    git(root, ['add', 'apps/service/src/main.py']);
+    write(service, 'src/main.py', 'v1\n');
+
+    expect(changedFiles(service, {})).toEqual(['src/main.py']);
+  });
+
+  it('includes staged and untracked files before the first commit', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ua-mcp-changed-'));
+    repos.push(root);
+    git(root, ['init', '-q']);
+    write(root, 'src/main.py');
+    git(root, ['add', 'src/main.py']);
+    write(root, 'src/new.py');
+
+    expect(changedFiles(root, {}).sort()).toEqual(['src/main.py', 'src/new.py']);
+    expect(changedFiles(root, { staged: true })).toEqual(['src/main.py']);
+  });
+
   it('excludes analysis artifacts in the subproject', () => {
     const { service } = makeRepo();
     write(service, '.ua/knowledge-graph.json', '{"v":2}');
