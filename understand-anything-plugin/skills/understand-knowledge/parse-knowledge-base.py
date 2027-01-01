@@ -263,6 +263,8 @@ def build_name_to_stem_map(wiki_root: Path) -> dict[str, str]:
     basename_counts: dict[str, int] = {}
     for md_file in wiki_root.rglob("*.md"):
         rel = md_file.relative_to(wiki_root)
+        if rel.parent == Path(".") and rel.name.lower() in INFRA_FILES:
+            continue
         stem = rel.with_suffix("").as_posix()  # e.g., "decisions/decision-foo"
         basename = md_file.stem            # e.g., "decision-foo"
         # Full relative path always maps uniquely
@@ -309,14 +311,26 @@ def resolve_wikilink(
             if node_ids is not None and candidate not in node_ids:
                 return None
             return candidate
-    # Try without directory prefix
+    # A root article can share its basename with a nested article. Its
+    # explicit path ([[wiki/Guide]]) still identifies the root article.
+    if len(keys) == 2 and "/" not in keys[1] and node_ids is not None:
+        root_id = f"article:{keys[1]}"
+        root_matches = {node_id for node_id in node_ids if node_id.lower() == root_id}
+        if root_matches:
+            return root_matches.pop() if len(root_matches) == 1 else None
+    # Unique basenames are already in name_map. Only try a partial path
+    # when it identifies a single article, regardless of directory order.
     for k in keys:
-        for stored_key, stored_stem in name_map.items():
-            if stored_key.endswith("/" + k) or stored_key == k:
-                candidate = f"article:{stored_stem}"
-                if node_ids is not None and candidate not in node_ids:
-                    return None
-                return candidate
+        if "/" not in k:
+            continue
+        matches = {
+            f"article:{stem}" for path, stem in name_map.items()
+            if path.endswith("/" + k)
+        }
+        if node_ids is not None:
+            matches.intersection_update(node_ids)
+        if matches:
+            return matches.pop() if len(matches) == 1 else None
     return None
 
 
@@ -349,17 +363,7 @@ def parse_wiki(root: Path) -> dict:
 
     # Article ids are relative to wiki_root, but a root index.md commonly
     # links with the article-root prefix included ([[wiki/concepts/Index]]).
-    # Register/resolve such targets both as written and prefix-stripped.
     root_prefix = wiki_root.name.lower() if wiki_root != root else None
-
-    # Build category lookup: wikilink target → category name
-    category_lookup: dict[str, str] = {}
-    for cat in categories:
-        for article_target in cat["articles"]:
-            t = article_target.lower()
-            category_lookup[t] = cat["name"]
-            if root_prefix and t.startswith(root_prefix + "/"):
-                category_lookup[t[len(root_prefix) + 1:]] = cat["name"]
 
     # --- Pre-compute article IDs (for edge resolution validation) ---
     # Only skip infra files at the wiki root level, not in subdirectories
@@ -372,6 +376,16 @@ def parse_wiki(root: Path) -> dict:
         if rel.parent == Path(".") and rel.name.lower() in INFRA_FILES:
             continue
         article_ids.add(f"article:{stem}")
+
+    # Use the same resolved IDs for article metadata and category edges.
+    category_targets: dict[str, str | None] = {}
+    category_lookup: dict[str, str] = {}
+    for cat in categories:
+        for target in cat["articles"]:
+            article_id = resolve_wikilink(target, name_map, article_ids, root_prefix)
+            category_targets[target] = article_id
+            if article_id:
+                category_lookup[article_id] = cat["name"]
 
     # --- Build article nodes ---
     nodes = []
@@ -398,11 +412,8 @@ def parse_wiki(root: Path) -> dict:
         line_count = text.count("\n") + 1
         word_count = len(text.split())
 
-        # Derive category from index.md lookup
-        category = category_lookup.get(basename.lower(), "")
-        if not category:
-            # Try stem match
-            category = category_lookup.get(stem.lower(), "")
+        node_id = f"article:{stem}"
+        category = category_lookup.get(node_id, "")
 
         # Derive tags (deduplicated)
         tag_set: set[str] = set()
@@ -424,7 +435,6 @@ def parse_wiki(root: Path) -> dict:
         else:
             complexity = "simple"
 
-        node_id = f"article:{stem}"
         nodes.append({
             "id": node_id,
             "type": "article",
@@ -472,7 +482,7 @@ def parse_wiki(root: Path) -> dict:
 
         # categorized_under edges (only resolve to known article nodes)
         for article_target in cat["articles"]:
-            article_id = resolve_wikilink(article_target, name_map, article_ids, root_prefix)
+            article_id = category_targets[article_target]
             if article_id:
                 edges.append({
                     "source": article_id,
@@ -501,18 +511,6 @@ def parse_wiki(root: Path) -> dict:
                 })
                 stats["sources"] += 1
 
-    # --- Compute backlinks ---
-    backlink_map: dict[str, list[str]] = {}
-    for edge in edges:
-        if edge["type"] == "related":
-            target = edge["target"]
-            source = edge["source"]
-            backlink_map.setdefault(target, []).append(source)
-    for node in nodes:
-        if node["type"] == "article" and "knowledgeMeta" in node:
-            bl = backlink_map.get(node["id"], [])
-            node["knowledgeMeta"]["backlinks"] = bl
-
     # --- Deduplicate edges ---
     seen_edges: set[tuple[str, str, str]] = set()
     deduped_edges = []
@@ -521,6 +519,18 @@ def parse_wiki(root: Path) -> dict:
         if key not in seen_edges:
             seen_edges.add(key)
             deduped_edges.append(edge)
+
+    # --- Compute backlinks ---
+    backlink_map: dict[str, list[str]] = {}
+    for edge in deduped_edges:
+        if edge["type"] == "related":
+            target = edge["target"]
+            source = edge["source"]
+            backlink_map.setdefault(target, []).append(source)
+    for node in nodes:
+        if node["type"] == "article" and "knowledgeMeta" in node:
+            bl = backlink_map.get(node["id"], [])
+            node["knowledgeMeta"]["backlinks"] = bl
 
     return {
         "format": "karpathy",

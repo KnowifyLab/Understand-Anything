@@ -156,6 +156,77 @@ class TestTitleCaseWiki(unittest.TestCase):
         self.assertNotIn("article:maps/overview", related)
         self.assertTrue(any("maps/overview" in w for w in manifest["warnings"]))
 
+    def test_root_infrastructure_does_not_shadow_a_nested_article(self) -> None:
+        wiki = self.tmp / "wiki"
+        (wiki / "Index.md").write_text("## Overview\n[[Index]]", encoding="utf-8")
+        (wiki / "Home.md").write_text("[[Index]]", encoding="utf-8")
+
+        manifest = pkb.parse_wiki(self.tmp)
+        self.assertEqual(
+            {(e["source"], e["target"]) for e in manifest["edges"]},
+            {
+                ("article:Home", "article:concepts/Index"),
+                ("article:concepts/Index", "topic:overview"),
+            },
+        )
+
+    def test_ambiguous_links_do_not_pick_an_article_or_assign_a_category(self) -> None:
+        wiki = self.tmp / "wiki"
+        for folder in ("concepts", "projects"):
+            (wiki / folder / "Guide.md").write_text("# Guide", encoding="utf-8")
+        (wiki / "Index.md").write_text(
+            "## General\n- [[guide]]\n## Projects\n- [[wiki/projects/Guide]]\n",
+            encoding="utf-8",
+        )
+        (wiki / "Intro.md").write_text(
+            "See [[Guide]] and [[wiki/guide]].", encoding="utf-8"
+        )
+
+        manifest = pkb.parse_wiki(self.tmp)
+        articles = {
+            n["id"]: n["knowledgeMeta"]
+            for n in manifest["nodes"] if n["type"] == "article"
+        }
+        self.assertEqual(manifest["stats"]["unresolved"], 2)
+        self.assertNotIn("category", articles["article:concepts/Guide"])
+        self.assertEqual(articles["article:projects/Guide"]["category"], "Projects")
+        for name in ("concepts/Guide", "projects/Guide"):
+            self.assertEqual(articles[f"article:{name}"]["backlinks"], [])
+        self.assertEqual(
+            [(e["source"], e["target"]) for e in manifest["edges"]],
+            [("article:projects/Guide", "topic:projects")],
+        )
+
+    def test_explicit_root_path_disambiguates_a_shared_basename(self) -> None:
+        wiki = self.tmp / "wiki"
+        (wiki / "Guide.md").write_text("# Guide", encoding="utf-8")
+        (wiki / "projects" / "Guide.md").write_text("# Guide", encoding="utf-8")
+        (wiki / "Intro.md").write_text("[[Guide]] and [[wiki/Guide]]", encoding="utf-8")
+
+        manifest = pkb.parse_wiki(self.tmp)
+        self.assertEqual(manifest["stats"]["unresolved"], 1)
+        self.assertEqual(
+            [e["target"] for e in manifest["edges"] if e["source"] == "article:Intro"],
+            ["article:Guide"],
+        )
+
+    def test_partial_paths_must_identify_one_article(self) -> None:
+        wiki = self.tmp / "wiki"
+        for folder in ("concepts", "projects"):
+            (wiki / folder / "docs").mkdir()
+            (wiki / folder / "docs" / "Guide.md").write_text("# Guide", encoding="utf-8")
+        (wiki / "concepts" / "docs" / "API.md").write_text("# API", encoding="utf-8")
+        (wiki / "Intro.md").write_text(
+            "See [[docs/Guide]], [[docs/API]] and [[projects/docs/Guide]].", encoding="utf-8"
+        )
+
+        manifest = pkb.parse_wiki(self.tmp)
+        self.assertEqual(manifest["stats"]["unresolved"], 1)
+        self.assertEqual(
+            {e["target"] for e in manifest["edges"] if e["source"] == "article:Intro"},
+            {"article:concepts/docs/API", "article:projects/docs/Guide"},
+        )
+
 
 class TestLowercaseWikiStillWorks(unittest.TestCase):
     """Regression guard: the original all-lowercase layout keeps parsing."""
@@ -176,6 +247,19 @@ class TestLowercaseWikiStillWorks(unittest.TestCase):
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_repeated_wikilinks_produce_one_backlink_per_article(self) -> None:
+        (self.tmp / "overview.md").write_text(
+            "See [[attention]] and [[concepts/attention|the same article]].\n",
+            encoding="utf-8",
+        )
+
+        manifest = pkb.parse_wiki(self.tmp)
+        target = "article:concepts/attention"
+        by_id = {n["id"]: n for n in manifest["nodes"]}
+        backlinks = by_id[target]["knowledgeMeta"]["backlinks"]
+        self.assertEqual(backlinks, ["article:concepts/transformer", "article:overview"])
+        self.assertEqual(manifest["stats"]["wikilinks"], 3)
 
     def test_lowercase_layout_parses_with_categories_and_edges(self) -> None:
         signals = pkb.detect_format(self.tmp)
