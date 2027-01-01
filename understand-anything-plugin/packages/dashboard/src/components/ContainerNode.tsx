@@ -2,6 +2,7 @@ import { memo } from "react";
 import { Handle, Position } from "@xyflow/react";
 import type { NodeProps, Node } from "@xyflow/react";
 import { getLayerColor } from "./LayerLegend";
+import { CONTAINER_BORDER } from "../utils/edgeTheme.ts";
 
 export interface ContainerNodeData extends Record<string, unknown> {
   containerId: string;
@@ -26,8 +27,8 @@ function ContainerNodeComponent({ data, width, height }: NodeProps<ContainerFlow
   const borderColor = data.isDiffAffected
     ? "var(--color-diff-changed)"
     : data.isExpanded || data.isFocusedViaChild
-      ? "rgba(212,165,116,0.6)"
-      : "rgba(212,165,116,0.25)";
+      ? CONTAINER_BORDER.active
+      : CONTAINER_BORDER.default;
   const borderWidth = data.isExpanded || data.isFocusedViaChild ? 1.5 : 1;
 
   const labelDimmed = data.name === "~";
@@ -46,7 +47,7 @@ function ContainerNodeComponent({ data, width, height }: NodeProps<ContainerFlow
       title={data.description}
       aria-description={data.description}
       aria-label={`${labelText} container, ${data.childCount} item${data.childCount !== 1 ? "s" : ""}, ${data.isExpanded ? "expanded" : "collapsed"}`}
-      className="rounded-xl cursor-pointer transition-all focus:outline-none focus:ring-2 focus:ring-[rgba(212,165,116,0.6)]"
+      className="rounded-xl cursor-pointer transition-all focus:outline-none focus:ring-2 focus:ring-[color:var(--color-edge-strong)]"
       style={{
         width,
         height,
@@ -84,8 +85,8 @@ function ContainerNodeComponent({ data, width, height }: NodeProps<ContainerFlow
               style={{
                 marginLeft: 6,
                 fontSize: 10,
-                background: "rgba(212,165,116,0.2)",
-                color: "var(--color-gold, #d4a574)",
+                background: "var(--color-accent-overlay-border)",
+                color: "var(--color-accent)",
                 padding: "1px 6px",
                 borderRadius: 8,
               }}
@@ -94,7 +95,7 @@ function ContainerNodeComponent({ data, width, height }: NodeProps<ContainerFlow
             </span>
           )}
         </span>
-        <span style={{ color: "#a39787", fontSize: 11 }}>{data.childCount}</span>
+        <span style={{ color: "var(--color-text-secondary)", fontSize: 11 }}>{data.childCount}</span>
       </div>
       <Handle type="source" position={Position.Bottom} className="!bg-text-muted !w-2 !h-2" />
     </div>

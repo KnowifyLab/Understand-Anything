@@ -21,34 +21,49 @@ function deriveFromAccent(accentHex: string, isDark: boolean): Record<string, st
     "glow-accent": `rgba(${rgb}, 0.15)`,
     "glow-accent-strong": `rgba(${rgb}, 0.4)`,
     "glow-accent-pulse": `rgba(${rgb}, 0.6)`,
-    "color-edge": `rgba(${rgb}, 0.3)`,
-    "color-edge-dim": `rgba(${rgb}, 0.08)`,
-    "color-edge-dot": `rgba(${rgb}, 0.15)`,
+    // Edge strokes follow the accent. Light presets need more opacity to stay
+    // visible against their pale backgrounds.
+    "color-edge": `rgba(${rgb}, ${isDark ? 0.4 : 0.5})`,
+    "color-edge-soft": `rgba(${rgb}, ${isDark ? 0.25 : 0.35})`,
+    "color-edge-medium": `rgba(${rgb}, ${isDark ? 0.5 : 0.6})`,
+    "color-edge-strong": `rgba(${rgb}, ${isDark ? 0.8 : 0.85})`,
+    "color-edge-dim": `rgba(${rgb}, ${isDark ? 0.08 : 0.12})`,
+    "color-edge-dot": `rgba(${rgb}, ${isDark ? 0.15 : 0.2})`,
     "color-accent-overlay-bg": `rgba(${rgb}, 0.05)`,
     "color-accent-overlay-border": `rgba(${rgb}, 0.25)`,
     "kbd-bg": `rgba(${rgb}, 0.1)`,
   };
 }
 
-export function applyTheme(config: ThemeConfig): void {
+/**
+ * Every CSS custom property the theme engine writes to :root for `config`,
+ * keyed by property name. Pure so tests can verify that components only
+ * reference variables the engine actually defines.
+ */
+export function deriveThemeVariables(config: ThemeConfig): Record<string, string> {
   const preset = getPreset(config.presetId);
   const accent = getAccent(preset, config.accentId);
+  const variables: Record<string, string> = {};
+
+  for (const [key, value] of Object.entries(preset.colors)) {
+    variables[`--color-${key}`] = value;
+  }
+  variables["--color-accent"] = accent.accent;
+  variables["--color-accent-dim"] = accent.accentDim;
+  variables["--color-accent-bright"] = accent.accentBright;
+  for (const [key, value] of Object.entries(deriveFromAccent(accent.accent, preset.isDark))) {
+    variables[`--${key}`] = value;
+  }
+  return variables;
+}
+
+export function applyTheme(config: ThemeConfig): void {
+  const preset = getPreset(config.presetId);
   const style = document.documentElement.style;
 
-  // 1. Apply base preset colors
-  for (const [key, value] of Object.entries(preset.colors)) {
-    style.setProperty(`--color-${key}`, value);
-  }
-
-  // 2. Apply accent colors from swatch
-  style.setProperty("--color-accent", accent.accent);
-  style.setProperty("--color-accent-dim", accent.accentDim);
-  style.setProperty("--color-accent-bright", accent.accentBright);
-
-  // 3. Apply derived values
-  const derived = deriveFromAccent(accent.accent, preset.isDark);
-  for (const [key, value] of Object.entries(derived)) {
-    style.setProperty(`--${key}`, value);
+  // 1-3. Apply preset colors, accent colors, and derived values.
+  for (const [name, value] of Object.entries(deriveThemeVariables(config))) {
+    style.setProperty(name, value);
   }
 
   // 4. Set data-theme for CSS-only selectors
