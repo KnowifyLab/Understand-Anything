@@ -4189,5 +4189,177 @@ for (const name of readdirSync(join(plugin, 'packages/core/node_modules'))) {
         self.assert_unpublished()
 
 
+class NodeTypeValidationTests(unittest.TestCase):
+    """Issue #742: validate/repair node types before ID normalization."""
+
+    def test_prose_type_and_id_node_is_dropped_not_prefixed_with_file(self) -> None:
+        prose = (
+            "Partial class split by concern; prose layout lives apart from "
+            "the main document composition."
+        )
+        bad_id = f"{prose}:source/ItineraryPdfDocument.Prose.cs"
+        valid_child = _class_node("source/ItineraryPdfDocument.Prose.cs", "ItineraryPdfDocument")
+        batch = {
+            "nodes": [
+                {
+                    "id": bad_id,
+                    "type": prose,
+                    "name": "ItineraryPdfDocument.Prose.cs",
+                    "filePath": "source/ItineraryPdfDocument.Prose.cs",
+                    "summary": "Prose layout partial class",
+                    "tags": [],
+                    "complexity": "simple",
+                },
+                valid_child,
+            ],
+            "edges": [
+                {
+                    "source": bad_id,
+                    "target": valid_child["id"],
+                    "type": "contains",
+                    "direction": "forward",
+                    "weight": 1.0,
+                },
+            ],
+        }
+
+        assembled, report = mbg.merge_and_normalize([batch])
+
+        self.assertEqual([n["id"] for n in assembled["nodes"]], [valid_child["id"]])
+        self.assertEqual(assembled["edges"], [])
+        report_text = "\n".join(report)
+        self.assertIn("Could not fix", report_text)
+        self.assertIn(bad_id, report_text)
+        self.assertIn("ItineraryPdfDocument.Prose.cs", report_text)
+        self.assertIn("dropped", report_text)
+        self.assertNotIn("kept as-is", report_text)
+
+    def test_missing_empty_and_non_string_types_without_valid_prefix_are_dropped(self) -> None:
+        for bad_type in (None, "", "   ", 42, ["file"]):
+            with self.subTest(bad_type=bad_type):
+                node: dict[str, Any] = {
+                    "id": "src/orphan.ts",
+                    "name": "orphan.ts",
+                    "filePath": "src/orphan.ts",
+                    "summary": "",
+                    "tags": [],
+                    "complexity": "simple",
+                }
+                if bad_type is not None:
+                    node["type"] = bad_type
+                assembled, report = mbg.merge_and_normalize([{"nodes": [node], "edges": []}])
+                self.assertEqual(assembled["nodes"], [])
+                report_text = "\n".join(report)
+                self.assertIn("src/orphan.ts", report_text)
+                self.assertIn("dropped", report_text)
+
+    def test_node_type_aliases_and_case_variants_are_canonicalized(self) -> None:
+        batch = {
+            "nodes": [
+                _file_node("src/app.ts", id="src/app.ts", type="File"),
+                _function_node("src/app.ts", "run", id="func:src/app.ts:run", type="func"),
+                _function_node("src/app.ts", "render", id="src/app.ts:render", type="Method"),
+                _class_node("src/app.ts", "Config", id="src/app.ts:Config", type="interface"),
+                _file_node("README.md", id="README.md", type="doc"),
+            ],
+            "edges": [
+                {
+                    "source": "src/app.ts",
+                    "target": "func:src/app.ts:run",
+                    "type": "contains",
+                    "direction": "forward",
+                    "weight": 1.0,
+                },
+            ],
+        }
+
+        assembled, report = mbg.merge_and_normalize([batch])
+
+        by_name = {n["name"]: n for n in assembled["nodes"]}
+        self.assertEqual(by_name["app.ts"]["type"], "file")
+        self.assertEqual(by_name["app.ts"]["id"], "file:src/app.ts")
+        self.assertEqual(by_name["run"]["type"], "function")
+        self.assertEqual(by_name["run"]["id"], "function:src/app.ts:run")
+        self.assertEqual(by_name["render"]["type"], "function")
+        self.assertEqual(by_name["render"]["id"], "function:src/app.ts:render")
+        self.assertEqual(by_name["Config"]["type"], "class")
+        self.assertEqual(by_name["Config"]["id"], "class:src/app.ts:Config")
+        self.assertEqual(by_name["README.md"]["type"], "document")
+        self.assertEqual(by_name["README.md"]["id"], "document:README.md")
+        self.assertEqual(len(assembled["edges"]), 1)
+        self.assertEqual(assembled["edges"][0]["source"], "file:src/app.ts")
+        self.assertEqual(assembled["edges"][0]["target"], "function:src/app.ts:run")
+        self.assertIn("Fixed (", "\n".join(report))
+
+        # Idempotent on re-merge
+        before = json.dumps(assembled, sort_keys=True)
+        second, _ = mbg.merge_and_normalize([assembled])
+        self.assertEqual(json.dumps(second, sort_keys=True), before)
+
+    def test_invalid_or_missing_type_inferred_from_recognized_id_prefix(self) -> None:
+        batch = {
+            "nodes": [
+                _file_node("src/a.ts", id="file:src/a.ts", type="source_file"),
+                _function_node("src/a.ts", "helper", id="func:src/a.ts:helper", type=""),
+                _class_node("src/a.ts", "Widget", id="class:src/a.ts:Widget", type="custom_prose"),
+            ],
+            "edges": [
+                {
+                    "source": "file:src/a.ts",
+                    "target": "func:src/a.ts:helper",
+                    "type": "contains",
+                    "direction": "forward",
+                    "weight": 1.0,
+                },
+            ],
+        }
+
+        assembled, report = mbg.merge_and_normalize([batch])
+
+        by_name = {n["name"]: n for n in assembled["nodes"]}
+        self.assertEqual(by_name["a.ts"]["type"], "file")
+        self.assertEqual(by_name["a.ts"]["id"], "file:src/a.ts")
+        self.assertEqual(by_name["helper"]["type"], "function")
+        self.assertEqual(by_name["helper"]["id"], "function:src/a.ts:helper")
+        self.assertEqual(by_name["Widget"]["type"], "class")
+        self.assertEqual(by_name["Widget"]["id"], "class:src/a.ts:Widget")
+        self.assertEqual(assembled["edges"][0]["target"], "function:src/a.ts:helper")
+        self.assertIn("inferred from id prefix", "\n".join(report))
+
+    def test_prose_like_colon_ids_are_not_falsely_inferred(self) -> None:
+        for bad_id in (
+            "file: partial class split",
+            "Source: generated output",
+            "file:",
+            "file:   ",
+        ):
+            with self.subTest(bad_id=bad_id):
+                node = {
+                    "id": bad_id,
+                    "type": "unexpected prose",
+                    "name": "bad",
+                    "summary": "",
+                    "tags": [],
+                    "complexity": "simple",
+                }
+                assembled, _ = mbg.merge_and_normalize([{"nodes": [node], "edges": []}])
+                self.assertEqual(assembled["nodes"], [])
+
+    def test_normalize_node_id_leaves_unknown_type_untouched(self) -> None:
+        prose_id = "Partial class split:source/Foo.cs"
+        self.assertEqual(
+            mbg.normalize_node_id(prose_id, {"type": "Partial class split", "filePath": "source/Foo.cs"}),
+            prose_id,
+        )
+        self.assertEqual(
+            mbg.normalize_node_id("some-id", {"type": "widget"}),
+            "some-id",
+        )
+        self.assertEqual(
+            mbg.normalize_node_id("some-id", {}),
+            "some-id",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

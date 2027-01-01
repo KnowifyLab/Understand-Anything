@@ -71,6 +71,69 @@ TYPE_TO_PREFIX: dict[str, str] = {
     "source": "source",
 }
 
+CANONICAL_NODE_TYPES: frozenset[str] = frozenset(TYPE_TO_PREFIX.values())
+
+# Mirrors NODE_TYPE_ALIASES + NON_DESIGN_NODE_TYPE_ALIASES in packages/core/src/schema.ts.
+NODE_TYPE_ALIASES: dict[str, str] = {
+    "func": "function",
+    "fn": "function",
+    "method": "function",
+    "interface": "class",
+    "struct": "class",
+    "mod": "module",
+    "pkg": "module",
+    "package": "module",
+    # Non-code aliases
+    "container": "service",
+    "deployment": "service",
+    "pod": "service",
+    "doc": "document",
+    "readme": "document",
+    "docs": "document",
+    "job": "pipeline",
+    "ci": "pipeline",
+    "route": "endpoint",
+    "api": "endpoint",
+    "query": "endpoint",
+    "mutation": "endpoint",
+    "setting": "config",
+    "env": "config",
+    "configuration": "config",
+    "infra": "resource",
+    "infrastructure": "resource",
+    "terraform": "resource",
+    "migration": "table",
+    "database": "table",
+    "db": "table",
+    "view": "table",
+    "proto": "schema",
+    "protobuf": "schema",
+    "definition": "schema",
+    "typedef": "schema",
+    # Domain aliases — "process" intentionally excluded (ambiguous with OS/Node.js process)
+    "business_domain": "domain",
+    "business_flow": "flow",
+    "business_process": "flow",
+    "task": "step",
+    "business_step": "step",
+    # Knowledge aliases
+    "note": "article",
+    "wiki_page": "article",
+    "page": "article",
+    "person": "entity",
+    "actor": "entity",
+    "organization": "entity",
+    "tag": "topic",
+    "category": "topic",
+    "theme": "topic",
+    "assertion": "claim",
+    "decision": "claim",
+    "thesis": "claim",
+    "reference": "source",
+    "raw": "source",
+    "paper": "source",
+}
+
 COMPLEXITY_MAP: dict[str, str] = {
     "low": "simple",
     "easy": "simple",
@@ -245,11 +308,55 @@ def classify_id_fix(original: str, corrected: str) -> str:
     return f"{original} → {corrected}"
 
 
+def _infer_type_from_id(node_id: Any) -> str | None:
+    """Infer a canonical node type from a leading recognized ID prefix, if present.
+
+    Only an exact lowercase prefix followed immediately by a non-whitespace body
+    (e.g. ``file:src/a.ts`` or ``func:src/a.ts:run``) qualifies, so prose like
+    ``Source: generated`` or ``file: partial class`` is never misread as an ID.
+    """
+    if not isinstance(node_id, str) or not node_id:
+        return None
+    head, separator, body = node_id.partition(":")
+    if separator and body and not body[0].isspace() and head in VALID_NODE_PREFIXES:
+        return TYPE_TO_PREFIX[head]
+    return None
+
+
+def normalize_node_type(value: Any, node_id: Any = None) -> tuple[str | None, str]:
+    """Validate and canonicalize a node's `type` before ID normalization.
+
+    Returns (canonical_type, status) where status is one of:
+      "valid"    — already a canonical node type
+      "mapped"   — case/whitespace variant or known schema alias
+      "inferred" — unrecognized/missing type repaired from a recognized ID prefix
+      "unknown"  — cannot be mapped or inferred; caller should drop and warn
+    """
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped in CANONICAL_NODE_TYPES:
+            return stripped, "valid" if stripped == value else "mapped"
+        lower = stripped.lower()
+        if lower in CANONICAL_NODE_TYPES:
+            return lower, "mapped"
+        if lower in NODE_TYPE_ALIASES:
+            return NODE_TYPE_ALIASES[lower], "mapped"
+
+    inferred = _infer_type_from_id(node_id)
+    if inferred is not None:
+        return inferred, "inferred"
+    return None, "unknown"
+
+
 def normalize_node_id(node_id: str, node: dict[str, Any]) -> str:
     """Normalize a node ID, returning the corrected version."""
     nid = node_id
-    node_type = node.get("type", "file")
-    correct_prefix = TYPE_TO_PREFIX.get(node_type, "file")
+    node_type = node.get("type")
+    correct_prefix = TYPE_TO_PREFIX.get(node_type) if isinstance(node_type, str) else None
+    if correct_prefix is None:
+        # Never fabricate a `file:` prefix for an unknown or missing node type
+        # (mirrors packages/core/src/analyzer/normalize-graph.ts).
+        return nid
     file_path = node.get("filePath")
 
     while True:
@@ -292,9 +399,8 @@ def normalize_node_id(node_id: str, node: dict[str, Any]) -> str:
     # Add missing prefix for bare file paths
     has_prefix = any(nid.startswith(f"{p}:") for p in VALID_NODE_PREFIXES)
     if not has_prefix:
-        node_type = node.get("type", "file")
-        prefix = TYPE_TO_PREFIX.get(node_type, "file")
-        if node_type in ("function", "class"):
+        prefix = correct_prefix
+        if node_type in ("function", "func", "class"):
             file_path = node.get("filePath", "")
             name = node.get("name", nid)
             if file_path:
@@ -916,21 +1022,36 @@ def merge_and_normalize(
     total_input_nodes = len(all_nodes)
     total_input_edges = len(all_edges)
 
-    # ── Step 2: Normalize node IDs and build ID mapping ──────────────
+    # ── Step 2: Validate node types, normalize IDs, and build ID mapping
     id_mapping: dict[str, str] = {}  # original → corrected
     nodes_with_ids: list[dict] = []
-    unknown_node_types: Counter[str] = Counter()
+    type_fix_patterns: Counter[str] = Counter()
 
     for i, node in enumerate(all_nodes):
         original_id = node.get("id")
-        if not original_id:
+        if not isinstance(original_id, str) or not original_id:
             unfixable.append(f"Node[{i}] has no 'id' field (name={node.get('name', '?')}, type={node.get('type', '?')})")
             continue
 
-        # Flag unknown node types
-        node_type = node.get("type", "")
-        if node_type and node_type not in TYPE_TO_PREFIX:
-            unknown_node_types[node_type] += 1
+        # Validate/repair node type before normalizing IDs so unknown types
+        # cannot silently receive a fabricated `file:` prefix (#742).
+        original_type = node.get("type")
+        normalized_type, type_status = normalize_node_type(original_type, original_id)
+        if type_status == "unknown" or normalized_type is None:
+            orig_repr = f'"{original_type}"' if isinstance(original_type, str) else repr(original_type)
+            file_path = node.get("filePath")
+            file_path_info = f", filePath={file_path}" if file_path else ""
+            unfixable.append(
+                f"Node[{i}] '{original_id}' (name={node.get('name', '?')}{file_path_info}): "
+                f"dropped, unknown node type {orig_repr}"
+            )
+            continue
+
+        if type_status in ("mapped", "inferred"):
+            orig_repr = f'"{original_type}"' if isinstance(original_type, str) else repr(original_type)
+            suffix = " (inferred from id prefix)" if type_status == "inferred" else ""
+            type_fix_patterns[f'{orig_repr} → "{normalized_type}"{suffix}'] += 1
+            node["type"] = normalized_type
 
         nodes_with_ids.append(node)
         corrected_id = normalize_node_id(original_id, node)
@@ -1059,6 +1180,9 @@ def merge_and_normalize(
 
     # Fixed section — grouped by pattern
     fixed_lines: list[str] = []
+    if type_fix_patterns:
+        for pattern, count in type_fix_patterns.most_common():
+            fixed_lines.append(f"  {count:>4} × node type {pattern}")
     if id_fix_patterns:
         for pattern, count in id_fix_patterns.most_common():
             fixed_lines.append(f"  {count:>4} × {pattern}")
@@ -1079,7 +1203,8 @@ def merge_and_normalize(
     if fixed_lines:
         report.append("")
         total_fixes = (
-            sum(id_fix_patterns.values())
+            sum(type_fix_patterns.values())
+            + sum(id_fix_patterns.values())
             + sum(complexity_fix_patterns.values())
             + edges_rewritten
             + prefix_resolved
@@ -1102,14 +1227,10 @@ def merge_and_normalize(
     unfixable_total = (
         len(unfixable)
         + sum(complexity_unknown_patterns.values())
-        + sum(unknown_node_types.values())
     )
     if unfixable_total:
         report.append("")
         report.append(f"Could not fix ({unfixable_total} issues — needs agent review):")
-        # Unknown node types (grouped by count)
-        for ntype, count in unknown_node_types.most_common():
-            report.append(f"  {count:>4} × unknown node type \"{ntype}\" (not in schema, kept as-is)")
         # Unknown complexity patterns (grouped by count)
         for pattern, count in complexity_unknown_patterns.most_common():
             report.append(f"  {count:>4} × {pattern}")
