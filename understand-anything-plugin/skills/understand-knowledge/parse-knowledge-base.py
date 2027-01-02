@@ -251,7 +251,7 @@ def parse_log(log_path: Path) -> list[dict]:
 # Main pipeline
 # ---------------------------------------------------------------------------
 
-def build_name_to_stem_map(wiki_root: Path) -> dict[str, str]:
+def build_name_to_stem_map(wiki_root: Path, md_files: list[Path]) -> dict[str, str]:
     """Build a case-insensitive map from filename stem to relative stem path.
 
     Full relative paths always map uniquely. Bare basenames map only when
@@ -261,7 +261,7 @@ def build_name_to_stem_map(wiki_root: Path) -> dict[str, str]:
     name_map: dict[str, str] = {}
     # Track which bare basenames appear more than once
     basename_counts: dict[str, int] = {}
-    for md_file in wiki_root.rglob("*.md"):
+    for md_file in md_files:
         rel = md_file.relative_to(wiki_root)
         stem = rel.with_suffix("").as_posix()  # e.g., "decisions/decision-foo"
         basename = md_file.stem            # e.g., "decision-foo"
@@ -331,8 +331,12 @@ def parse_wiki(root: Path) -> dict:
     wiki_root = Path(detection["wiki_root"])
     raw_root = root / "raw"
 
-    # Build name resolution map
-    name_map = build_name_to_stem_map(wiki_root)
+    # In a flat wiki, raw/ is inside the article tree. Its Markdown files
+    # are sources only, not articles or wikilink targets.
+    md_files = sorted(
+        path for path in wiki_root.rglob("*.md") if raw_root not in path.parents
+    )
+    name_map = build_name_to_stem_map(wiki_root, md_files)
 
     # Find index.md and log.md (case-insensitively — Index.md/Log.md are a
     # reasonable convention on case-sensitive filesystems)
@@ -365,7 +369,7 @@ def parse_wiki(root: Path) -> dict:
     # Only skip infra files at the wiki root level, not in subdirectories
     # (e.g., wiki/index.md is infra, but wiki/concepts/index.md is content)
     article_ids: set[str] = set()
-    for md_file in sorted(wiki_root.rglob("*.md")):
+    for md_file in md_files:
         rel = md_file.relative_to(wiki_root)
         stem = rel.with_suffix("").as_posix()
         # Only filter infra files at root level (no parent directory)
@@ -379,7 +383,7 @@ def parse_wiki(root: Path) -> dict:
     warnings = []
     stats = {"articles": 0, "sources": 0, "topics": 0, "wikilinks": 0, "unresolved": 0}
 
-    for md_file in sorted(wiki_root.rglob("*.md")):
+    for md_file in md_files:
         rel = md_file.relative_to(wiki_root)
         stem = rel.with_suffix("").as_posix()
         basename = md_file.stem

@@ -177,6 +177,26 @@ class TestLowercaseWikiStillWorks(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    def test_raw_markdown_is_only_a_source_in_a_flat_wiki(self) -> None:
+        raw = self.tmp / "raw" / "papers"
+        raw.mkdir(parents=True)
+        (raw / "draft.md").write_text("# Draft\nSee [[attention]].\n", encoding="utf-8")
+        (self.tmp / "concepts" / "transformer.md").write_text(
+            "# Transformer\nSee [[draft]] and [[attention]].\n", encoding="utf-8"
+        )
+
+        manifest = pkb.parse_wiki(self.tmp)
+        self.assertEqual(manifest["stats"]["articles"], 2)
+        self.assertEqual(manifest["stats"]["sources"], 1)
+        self.assertEqual(manifest["stats"]["wikilinks"], 2)
+        self.assertEqual(manifest["stats"]["unresolved"], 1)
+        self.assertIn("[[draft]]", manifest["warnings"][0])
+        by_id = {n["id"]: n for n in manifest["nodes"]}
+        self.assertEqual(
+            by_id["article:concepts/attention"]["knowledgeMeta"]["backlinks"],
+            ["article:concepts/transformer"],
+        )
+
     def test_lowercase_layout_parses_with_categories_and_edges(self) -> None:
         signals = pkb.detect_format(self.tmp)
         self.assertTrue(signals["detected"])
